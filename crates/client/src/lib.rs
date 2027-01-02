@@ -52,6 +52,7 @@ mod artifacts;
 mod attach;
 mod computer;
 mod connection;
+mod entries;
 pub mod frame;
 mod grants;
 mod jobs;
@@ -74,6 +75,7 @@ pub use connection::{
     BUILD, ConnectError, Connection, built_at, commit, connect, number, other_build, read_control,
     send_control, shutdown,
 };
+pub use entries::{AgentEntries, AgentEntry, EntryView, ReadCommand};
 pub use grants::{Held, HeldBy, grants_file, held_grants, question_ends};
 pub use jobs::{JobCame, JobRun, JobView};
 pub use messages::{

@@ -29,13 +29,14 @@ const AT_ONCE_MS: i64 = 60 * 1000;
 #[derive(Default)]
 pub(super) struct Usage {
     /// By the tool's stable name.
-    said: Mutex<BTreeMap<&'static str, Told>>,
+    said: Mutex<BTreeMap<String, Told>>,
     /// Held while the tools are asked.
     asking: Mutex<()>,
 }
 
 struct Told {
-    provider: Provider,
+    /// For people: of the tool, or of the entry with another account.
+    name: String,
     asked: Instant,
     limits: Vec<UsageLimit>,
     read_at_ms: Option<i64>,
@@ -44,39 +45,57 @@ struct Told {
 
 type Answer = Result<Vec<UsageLimit>, NoUsage>;
 
+/// Whose limits they are. A tool can run with more than one account (`adapter-20`, E-17).
+pub(super) struct Account {
+    /// The stable name of the tool, or the id of an entry.
+    pub id: String,
+    pub name: String,
+}
+
+impl Account {
+    /// The one that the tool uses by itself.
+    fn first(provider: Provider) -> Account {
+        Account {
+            id: provider.id().to_owned(),
+            name: provider.name().to_owned(),
+        }
+    }
+}
+
 /// Claude Code is not asked: it tells its status line.
 fn tells_by_itself(tool: &str) -> bool {
     tool == TELLS_BY_ITSELF.id()
 }
 
 impl Usage {
-    fn said(&self) -> MutexGuard<'_, BTreeMap<&'static str, Told>> {
+    fn said(&self) -> MutexGuard<'_, BTreeMap<String, Told>> {
         self.said.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The same by the tool's stable name, from a chat.
-    pub fn tells(&self, tool: &str, limits: Vec<UsageLimit>) {
+    pub fn tells(&self, tool: &str, account: Option<Account>, limits: Vec<UsageLimit>) {
         if let Some(provider) = Provider::ALL.into_iter().find(|p| p.id() == tool) {
-            self.told(provider, limits, weavr_client::now_ms());
+            let account = account.unwrap_or_else(|| Account::first(provider));
+            self.told(account, limits, weavr_client::now_ms());
         }
     }
 
     /// Every terminal tells what its own last answer said, also one that has rested for hours: an
     /// older word does not hide a newer one.
-    fn told(&self, provider: Provider, limits: Vec<UsageLimit>, now_ms: i64) {
+    fn told(&self, of: Account, limits: Vec<UsageLimit>, now_ms: i64) {
         let mut said = self.said();
-        let kept = said.get(provider.id());
+        let kept = said.get(&of.id);
         if kept.is_some_and(|kept| kept.is_newer_than(&limits, now_ms)) {
             return;
         }
         let told = Told {
-            provider,
+            name: of.name,
             asked: Instant::now(),
             limits,
             read_at_ms: Some(now_ms),
             trouble: None,
         };
-        said.insert(provider.id(), told);
+        said.insert(of.id, told);
     }
 
     /// `running`: the tools with an agent here, by their stable name and the one for people.
@@ -114,8 +133,8 @@ impl Usage {
         });
         let mut said = self.said();
         for (provider, answer) in answers {
-            let told = said.entry(provider.id()).or_insert(Told {
-                provider,
+            let told = said.entry(provider.id().to_owned()).or_insert(Told {
+                name: provider.name().to_owned(),
                 asked: Instant::now(),
                 limits: Vec::new(),
                 read_at_ms: None,
@@ -128,7 +147,7 @@ impl Usage {
                 (told.limits, told.read_at_ms) = (limits, Some(now_ms));
             }
         }
-        let mut tools: Vec<ToolUsage> = said.values().map(Told::view).collect();
+        let mut tools: Vec<ToolUsage> = said.iter().map(|(id, told)| told.view(id)).collect();
         let others = running
             .iter()
             .filter(|(id, _)| !said.contains_key(id.as_str()));
@@ -166,10 +185,10 @@ impl Told {
         })
     }
 
-    fn view(&self) -> ToolUsage {
+    fn view(&self, id: &str) -> ToolUsage {
         ToolUsage {
-            tool: self.provider.id().to_owned(),
-            name: self.provider.name().to_owned(),
+            tool: id.to_owned(),
+            name: self.name.clone(),
             says: true,
             limits: self.limits.clone(),
             read_at_ms: self.read_at_ms,
@@ -237,9 +256,9 @@ impl DaemonHandler {
 
     /// A person needs no such request, and a program outside could only make something up.
     pub(super) fn usage_told(&self, mut limits: Vec<UsageLimit>, caller: &Caller) -> Response {
-        if self.session_of(caller).is_none() {
+        let Some(session) = self.session_of(caller) else {
             return refusal("not_in_session");
-        }
+        };
         limits.truncate(MOST_LIMITS);
         for limit in &mut limits {
             limit.used_percent = limit.used_percent.min(100);
@@ -248,9 +267,38 @@ impl DaemonHandler {
                 .take()
                 .map(|about| about.chars().take(80).collect());
         }
-        self.usage
-            .told(TELLS_BY_ITSELF, limits, weavr_client::now_ms());
+        let spec = self.registry.spec(&session);
+        let account = spec.and_then(|spec| self.account_of(&spec));
+        self.usage.tells(TELLS_BY_ITSELF.id(), account, limits);
         nothing()
+    }
+
+    /// The account of what such a line starts, where it is not the tool's first one. Without an
+    /// entry for its folder it is named by that: its numbers are never those of another account.
+    pub(super) fn account_of(&self, spec: &CommandSpec) -> Option<Account> {
+        let program = spec.program.as_deref();
+        let (tool, _) = weavr_types::tool_in(program, &spec.args)?;
+        let variable = weavr_adapter::choices(Some(tool)).home_variable?;
+        let at = weavr_types::behind_env(program?, &spec.args)?;
+        let folder = spec.args[..at].iter().rev().find_map(|word| {
+            let (name, value) = word.split_once('=')?;
+            (name == variable && !value.is_empty()).then_some(value)
+        })?;
+        let entries = self.entries.now();
+        let mut own = entries.own().filter(|one| one.tool == tool.id());
+        if let Some(one) = own.find(|one| one.variables.get(variable).is_some_and(|f| f == folder))
+        {
+            return Some(Account {
+                id: one.id.clone(),
+                name: one.name.clone(),
+            });
+        }
+        let last = std::path::Path::new(folder).file_name();
+        let last = last.unwrap_or_default().to_string_lossy();
+        Some(Account {
+            id: format!("{}:{folder}", tool.id()),
+            name: format!("{} ({last})", tool.name()),
+        })
     }
 
     pub(super) fn usage(&self, look: UsageLook) -> Response {
@@ -324,7 +372,7 @@ mod tests {
         let never = |_: Provider| panic!("asked");
         let before = usage.look(UsageLook::Running, &runs, 5, never);
         assert!(before[0].says && before[0].trouble.as_deref() == Some("not_yet"));
-        usage.told(Provider::ClaudeCode, limit(91), 7);
+        usage.told(Account::first(Provider::ClaudeCode), limit(91), 7);
         let _asking = usage.asking.lock().unwrap();
         let after = usage.look(UsageLook::Known, &running(&["codex"]), 9, never);
         let claude = after.iter().find(|t| t.tool == "claude-code").unwrap();
@@ -346,17 +394,20 @@ mod tests {
             }]
         };
         let usage = Usage::default();
+        let tell = |limits, now| {
+            usage.told(Account::first(TELLS_BY_ITSELF), limits, now);
+        };
         let shown = || usage.said()[TELLS_BY_ITSELF.id()].limits[0].used_percent;
-        usage.told(TELLS_BY_ITSELF, limits(99, 9 * HOUR), HOUR);
-        usage.told(TELLS_BY_ITSELF, limits(97, 9 * HOUR), HOUR + 5);
+        tell(limits(99, 9 * HOUR), HOUR);
+        tell(limits(97, 9 * HOUR), HOUR + 5);
         assert_eq!(shown(), 99);
         // A week that is over says nothing about the one that runs.
-        usage.told(TELLS_BY_ITSELF, limits(100, HOUR / 2), HOUR + 6);
+        tell(limits(100, HOUR / 2), HOUR + 6);
         assert_eq!(shown(), 99);
         // The account got more, and nobody says the old number any longer.
-        usage.told(TELLS_BY_ITSELF, limits(50, 9 * HOUR), 3 * HOUR);
+        tell(limits(50, 9 * HOUR), 3 * HOUR);
         assert_eq!(shown(), 50);
-        usage.told(TELLS_BY_ITSELF, limits(2, 200 * HOUR), 3 * HOUR + 1);
+        tell(limits(2, 200 * HOUR), 3 * HOUR + 1);
         assert_eq!(shown(), 2);
     }
 

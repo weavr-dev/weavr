@@ -7,6 +7,9 @@ pub(super) mod resume;
 mod status_line;
 mod tasks;
 
+use weavr_types::ChatMode;
+
+use crate::entries::Choices;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -39,6 +42,30 @@ impl Tool for Claude {
     /// Real tests: `tests/real_providers.rs` (`claude_*`).
     fn support(&self, _feature: Feature) -> Support {
         Support::Yes
+    }
+
+    fn choices(&self) -> Choices {
+        Choices {
+            efforts: &["low", "medium", "high", "xhigh", "max"],
+            may: &[
+                (ChatMode::Ask, &["--permission-mode", "manual"]),
+                (ChatMode::Edits, &["--permission-mode", "acceptEdits"]),
+                (ChatMode::Plan, &["--permission-mode", "plan"]),
+                (ChatMode::Auto, &["--permission-mode", "auto"]),
+                (ChatMode::All, &["--dangerously-skip-permissions"]),
+            ],
+            home_variable: Some("CLAUDE_CONFIG_DIR"),
+            model_apart: false,
+        }
+    }
+
+    fn tasks_with(
+        &self,
+        home: &Path,
+        (program, args): (Option<&str>, &[String]),
+    ) -> Option<Box<dyn Tasks>> {
+        let folder = crate::claude_dir_of(home, program, args);
+        Some(Box::new(tasks::ClaudeTasks::within(folder)))
     }
 
     fn starting(&self, _program: &Path, new: &NewAgent<'_>) -> Result<Vec<String>, NoStart> {

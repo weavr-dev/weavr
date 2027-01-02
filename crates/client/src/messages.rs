@@ -106,7 +106,10 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 36: [`Request::ChatStop`], [`Request::ChatOffers`], [`Request::ChatModel`]; `begins` in
 /// [`Request::ChatOpen`]; `all_modes` and `stops` in a [`ChatView`].
-pub const CONTRACT: u32 = 36;
+///
+/// 37: [`Request::AgentEntries`], [`Request::AgentEntrySet`], [`Request::AgentEntryRemove`],
+/// [`Request::AgentEntriesAll`], [`Request::StartEntry`], [`Request::ShellCommandRead`].
+pub const CONTRACT: u32 = 37;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -538,6 +541,36 @@ pub enum Request {
         workspace: PathBuf,
         tool: Option<String>,
         cwd: Option<PathBuf>,
+        cols: u16,
+        rows: u16,
+    },
+    /// How each agent is started (`adapter-20`); [`Response::AgentEntries`], as for the three
+    /// below. A person's only, like all of them.
+    AgentEntries,
+    /// Changes one, or adds one that has no id.
+    AgentEntrySet {
+        entry: Box<crate::AgentEntry>,
+    },
+    /// Forgets one that a person added, or what was set for a tool.
+    AgentEntryRemove {
+        id: String,
+    },
+    /// What holds where an entry says nothing of its own.
+    AgentEntriesAll {
+        may: Option<ChatMode>,
+        first: Option<String>,
+    },
+    /// What a command of the person's shell starts, such as a function of theirs for a second account;
+    /// [`Response::ShellCommand`], or the code `no_such_shell_command`. It does not run.
+    ShellCommandRead {
+        name: String,
+    },
+    /// Starts an agent as its entry says, full access included: a person pressed it.
+    /// [`Response::Session`].
+    StartEntry {
+        entry: String,
+        alias: Option<String>,
+        cwd: PathBuf,
         cols: u16,
         rows: u16,
     },
@@ -1427,6 +1460,12 @@ pub enum Response {
     },
     Jobs {
         jobs: Vec<crate::JobView>,
+    },
+    AgentEntries {
+        all: Box<crate::AgentEntries>,
+    },
+    ShellCommand {
+        command: Box<crate::ReadCommand>,
     },
     Artifacts {
         settings: crate::ArtifactSettings,

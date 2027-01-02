@@ -10,6 +10,7 @@ pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod opencode;
 
+use crate::entries::Choices;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -82,6 +83,11 @@ pub(crate) trait Tool: Sync {
     /// like: neither may be taken for an option.
     fn starting(&self, program: &Path, new: &NewAgent<'_>) -> Result<Vec<String>, NoStart>;
 
+    /// What a person can set for it (`adapter-20`).
+    fn choices(&self) -> Choices {
+        Choices::default()
+    }
+
     /// Its own arguments without the task.
     fn without_task(&self, args: &[String]) -> Vec<String> {
         let own = args.iter().take_while(|word| *word != "--");
@@ -141,6 +147,11 @@ pub(crate) trait Tool: Sync {
     /// Its background work by name, for a tool that writes that down.
     fn tasks(&self) -> Option<Box<dyn Tasks>> {
         None
+    }
+
+    /// As [`Tool::tasks`], for a process that was started with `line`.
+    fn tasks_with(&self, _home: &Path, _line: (Option<&str>, &[String])) -> Option<Box<dyn Tasks>> {
+        self.tasks()
     }
 }
 
@@ -250,6 +261,16 @@ pub fn conversations(provider: Provider) -> Option<&'static dyn Conversations> {
 /// Follows the background work of a process of the tool `id` by name.
 pub fn tasks(id: &str) -> Option<Box<dyn Tasks>> {
     by_id(id)?.tasks()
+}
+
+/// The same for a process that was started with this line: its tool may keep its files somewhere
+/// else.
+pub fn tasks_with(
+    id: &str,
+    home: &Path,
+    (program, args): (Option<&str>, &[String]),
+) -> Option<Box<dyn Tasks>> {
+    by_id(id)?.tasks_with(home, (program, args))
 }
 
 /// The last line whose field `name` is there, which has the result.

@@ -92,7 +92,10 @@ pub fn tool_in(program: Option<&str>, args: &[String]) -> Option<(Provider, usiz
         return Some((tool, 0));
     }
     if let Some(at) = behind_env(program, args) {
-        return Some((tool_at(&args[at])?, at + 1));
+        let script = || Some((tool_of_script(&args[at], args.get(at + 1)?)?, at + 2));
+        return tool_at(&args[at])
+            .map(|tool| (tool, at + 1))
+            .or_else(script);
     }
     if tool_at(program.trim_end_matches(".exe")).is_none()
         && let Some(tool) = args
@@ -143,6 +146,8 @@ mod tests {
         let line = ["CLAUDE_CONFIG_DIR=/a", "B=", "/usr/bin/claude", "-c"].map(str::to_owned);
         let found = tool_in(Some("/usr/bin/env"), &line);
         assert_eq!(found, Some((Provider::ClaudeCode, 3)));
+        let node = ["A=1", r"C:\nodejs\node.exe", "codex.js", "-m"].map(str::to_owned);
+        assert_eq!(tool_in(Some("env"), &node), Some((Provider::Codex, 3)));
         let home = Path::new("/home/x");
         let own = claude_dir_of(home, Some("/usr/bin/env"), &line);
         assert_eq!(own, Path::new("/a"));

@@ -9,6 +9,7 @@ mod chat;
 #[cfg(feature = "lock-messages")]
 mod computers;
 mod continuing;
+mod entries;
 mod followed;
 mod helpers;
 mod history_bar;
@@ -229,6 +230,7 @@ struct DaemonHandler {
     awake: awake::Awake,
     artifacts: publishing::Publishing,
     scheduled: scheduled::Scheduled,
+    entries: entries::KeptEntries,
     servers: servers::Servers,
     usage: usage::Usage,
     chats: chat::Chats,
@@ -314,6 +316,7 @@ impl DaemonHandler {
             awake: awake::Awake::load(paths),
             artifacts: publishing::Publishing::load(paths),
             scheduled: scheduled::Scheduled::load(paths),
+            entries: entries::KeptEntries::load(paths),
             servers: servers::Servers::load(paths),
             usage: usage::Usage::default(),
             chats: chat::Chats::default(),
@@ -534,11 +537,11 @@ impl DaemonHandler {
             // nothing; from then on also to learn that this ended.
             let needs = weavr_adapter::Background::needs_record;
             let mut agent = match a.covered || a.background.as_ref().is_some_and(needs) {
-                true => Some(
-                    tasks
-                        .entry(a.pid)
-                        .or_insert_with(|| followed::Followed::of(&a.agent)),
-                ),
+                true => Some(tasks.entry(a.pid).or_insert_with(|| {
+                    let id = SessionId::parse(&a.session.id).ok();
+                    let spec = id.and_then(|id| self.registry.spec(&id));
+                    followed::Followed::in_session(&a.agent, &home, spec.as_ref())
+                })),
                 false => tasks.get_mut(&a.pid),
             };
             let (stage, mut background) = match (&mut agent, a.background) {
@@ -1097,6 +1100,18 @@ impl DaemonHandler {
                 cols,
                 rows,
             } => self.start_on_server(&name, (workspace, tool), cwd, TermSize { cols, rows }),
+            Request::AgentEntries => self.entries(),
+            Request::AgentEntrySet { entry } => self.set_entry(*entry),
+            Request::ShellCommandRead { name } => self.read_shell_command(&name),
+            Request::AgentEntryRemove { id } => self.remove_entry(&id),
+            Request::AgentEntriesAll { may, first } => self.set_all_entries(may, first),
+            Request::StartEntry {
+                entry,
+                alias,
+                cwd,
+                cols,
+                rows,
+            } => self.start_entry(&entry, alias, cwd, TermSize { cols, rows }),
             Request::Jobs => self.scheduled.list(),
             Request::JobSet { job } => self.scheduled.set(job),
             Request::JobDelete { id } => self.scheduled.delete(&id),

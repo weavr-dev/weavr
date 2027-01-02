@@ -1026,10 +1026,12 @@ impl DaemonHandler {
         run: std::process::Command,
     ) -> Result<SessionInfo, &'static str> {
         let (hears, me) = (Arc::clone(chat), self.me.clone());
+        let started = place.run.as_ref().unwrap_or(&place.back).clone();
         let hear = move |line: Option<&[u8]>| {
             hears.hears(line, |limits| {
                 if let Some(service) = me.upgrade() {
-                    service.usage.tells(&hears.tool, limits);
+                    let account = service.account_of(&started);
+                    service.usage.tells(&hears.tool, account, limits);
                 }
             });
         };
