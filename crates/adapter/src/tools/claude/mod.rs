@@ -133,6 +133,16 @@ impl Conversations for Claude {
         claude_open(home, pid)
     }
 
+    fn open_with(
+        &self,
+        home: &Path,
+        (program, args): (Option<&str>, &[String]),
+        pid: u32,
+    ) -> Option<String> {
+        let claude = crate::claude_dir_of(home, program, args);
+        tasks::claude_open_in(&claude, pid)
+    }
+
     fn open_since(
         &self,
         home: &Path,
@@ -153,9 +163,24 @@ impl Conversations for Claude {
     }
 
     fn written(&self, home: &Path, folder: &Path, conversation: &str) -> Option<SystemTime> {
-        let file = claude_project_dir(home, folder).join(format!("{conversation}.jsonl"));
-        std::fs::metadata(file).ok()?.modified().ok()
+        written_in(&crate::claude_dir(home), folder, conversation)
     }
+
+    fn written_with(
+        &self,
+        home: &Path,
+        (program, args): (Option<&str>, &[String]),
+        folder: &Path,
+        conversation: &str,
+    ) -> Option<SystemTime> {
+        let claude = crate::claude_dir_of(home, program, args);
+        written_in(&claude, folder, conversation)
+    }
+}
+
+fn written_in(claude: &Path, folder: &Path, conversation: &str) -> Option<SystemTime> {
+    let file = folders::claude_project_dir_in(claude, folder).join(format!("{conversation}.jsonl"));
+    std::fs::metadata(file).ok()?.modified().ok()
 }
 
 fn files(home: &Path) -> Vec<PathBuf> {

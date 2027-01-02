@@ -62,7 +62,7 @@ fn tool_of_script(program: &str, script: &str) -> Option<Provider> {
 
 /// Where the program stands among the arguments of `env NAME=value … program`. `None` when the
 /// line is not written so, also with an option of `env`: what that does is not known here.
-fn behind_env(program: &str, args: &[String]) -> Option<usize> {
+pub fn behind_env(program: &str, args: &[String]) -> Option<usize> {
     if program.rsplit('/').next()? != "env" {
         return None;
     }

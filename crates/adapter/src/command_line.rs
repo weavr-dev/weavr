@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use weavr_types::{Provider, tool_in};
+use weavr_types::{Provider, behind_env, tool_in};
 
 use crate::program::to_start;
 
@@ -93,27 +93,82 @@ impl Options {
     }
 }
 
-/// The program of `tool` that such a line starts, without a shell, and what has to come before its
-/// own arguments. `None` where it is not started directly.
+/// The program of `tool` that such a line starts, without a shell, what has to come before its own
+/// arguments, and the variables set for it. `None` where it is not started directly.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Direct {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub sets: Vec<(String, String)>,
+}
+
 pub(crate) fn directly(
     tool: Provider,
     program: &str,
     args: &[String],
     before: usize,
-) -> Option<(PathBuf, Vec<String>)> {
+) -> Option<Direct> {
+    if tool_in(Some(program), args) != Some((tool, before)) {
+        return None;
+    }
+    // Behind `env`: the variables are set for the chat, and the tool is started itself.
+    if let Some(at) = behind_env(program, args) {
+        let mut sets = Vec::with_capacity(at);
+        for word in &args[..at] {
+            let (name, value) = word.split_once('=')?;
+            if name.is_empty() {
+                return None;
+            }
+            sets.push((name.to_owned(), value.to_owned()));
+        }
+        let word = &args[at];
+        let is_path = Path::new(word).components().count() > 1;
+        let (program, args) = match is_path && !is_script(word) {
+            true => (PathBuf::from(word), Vec::new()),
+            false => to_start(tool.id(), tool.program()),
+        };
+        return Some(Direct {
+            program,
+            args,
+            sets,
+        });
+    }
     // Behind a shell, as a list of Weavr starts it in a terminal, it is found again: `/d` on Windows,
     // `-i` elsewhere (`below_a_shell`).
     let of_shell = before == 4
         && args
             .first()
             .is_some_and(|word| word == "/d" || word == "-i");
-    if before != 0 && !of_shell {
-        return None;
+    if of_shell {
+        let (program, args) = to_start(tool.id(), tool.program());
+        return Some(Direct {
+            program,
+            args,
+            sets: Vec::new(),
+        });
     }
-    let is_path = before == 0 && Path::new(program).components().count() > 1;
-    Some(match is_path && !is_script(program) {
-        true => (PathBuf::from(program), Vec::new()),
-        false => to_start(tool.id(), tool.program()),
+    let prefix = match before {
+        0 => {
+            let is_path = Path::new(program).components().count() > 1;
+            match is_path && !is_script(program) {
+                true => {
+                    return Some(Direct {
+                        program: PathBuf::from(program),
+                        args: Vec::new(),
+                        sets: Vec::new(),
+                    });
+                }
+                false => to_start(tool.id(), tool.program()),
+            }
+        }
+        // Node.js runs a script that npm installed.
+        1 => (PathBuf::from(program), args[..1].to_vec()),
+        _ => return None,
+    };
+    Some(Direct {
+        program: prefix.0,
+        args: prefix.1,
+        sets: Vec::new(),
     })
 }
 
@@ -173,5 +228,73 @@ mod tests {
         }
         let other = ["-i", "-c", "claude; rm -r x", "/bin/zsh"].map(str::to_owned);
         assert!(directly(Provider::ClaudeCode, "/bin/zsh", &other, 3).is_none());
+    }
+
+    /// A tool that a person started behind `env` goes on as a chat with what was set for it.
+    #[test]
+    fn a_tool_behind_env_keeps_the_variables_for_its_chat() {
+        for tool in Provider::ALL {
+            let id = match tool {
+                Provider::OpenCode => "ses_1a",
+                _ => "11111111-2222-4333-8444-555555555555",
+            };
+            let program = "/usr/bin/env";
+            let tool_path = format!("/bin/{}", tool.program());
+            let args = ["A=1", "B=two", &tool_path].map(str::to_owned);
+            let speaks = speaks(tool.id()).unwrap();
+            let line = speaks
+                .line(program, &args, id)
+                .unwrap_or_else(|| panic!("{} {args:?}", tool.id()));
+            assert_eq!(line.program, Path::new(&tool_path), "{}", tool.id());
+            let sets = [
+                ("A".to_owned(), "1".to_owned()),
+                ("B".to_owned(), "two".to_owned()),
+            ];
+            if tool == Provider::OpenCode {
+                assert_eq!(&line.sets[..2], sets.as_slice());
+                assert_eq!(line.sets.len(), 3);
+                assert_eq!(line.sets[2].0, "OPENCODE_CONFIG_CONTENT");
+            } else {
+                assert_eq!(line.sets, sets, "{}", tool.id());
+            }
+            assert!(
+                !line
+                    .args
+                    .iter()
+                    .any(|a| a == program || a == &tool_path || a == "A=1"),
+                "{line:?}"
+            );
+            let back = speaks.back(Some(program), &args, id).unwrap();
+            assert_eq!(back[..args.len()], args, "{}", tool.id());
+        }
+    }
+
+    /// A script that npm installed under Node.js goes on as a chat in Node.js.
+    #[test]
+    fn a_tool_under_node_keeps_the_script() {
+        for tool in Provider::ALL {
+            let id = match tool {
+                Provider::OpenCode => "ses_1a",
+                _ => "11111111-2222-4333-8444-555555555555",
+            };
+            let program = "/usr/bin/node";
+            let script = format!("/npm/{}.js", tool.program());
+            let args = vec![script.clone()];
+            let speaks = speaks(tool.id()).unwrap();
+            let line = speaks
+                .line(program, &args, id)
+                .unwrap_or_else(|| panic!("{} {args:?}", tool.id()));
+            assert_eq!(line.program, Path::new(program), "{}", tool.id());
+            assert_eq!(line.args[0], script, "{}", tool.id());
+            match tool {
+                Provider::OpenCode => {
+                    assert_eq!(line.sets.len(), 1);
+                    assert_eq!(line.sets[0].0, "OPENCODE_CONFIG_CONTENT");
+                }
+                _ => assert!(line.sets.is_empty(), "{}", tool.id()),
+            }
+            let back = speaks.back(Some(program), &args, id).unwrap();
+            assert_eq!(back[..1], [script], "{}", tool.id());
+        }
     }
 }

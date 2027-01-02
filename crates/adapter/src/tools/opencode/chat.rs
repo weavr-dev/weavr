@@ -9,7 +9,7 @@ use weavr_types::{ChatMode, Provider};
 
 use crate::acp::{self, Modes};
 use crate::chat::{Asking, ChatLine, Heard, Latest, Open, Speaks};
-use crate::command_line::{Options, directly, same_folder};
+use crate::command_line::{Direct, Options, directly, same_folder};
 use crate::record::{string, texts};
 
 const MODES: Modes = &[(ChatMode::Ask, "build"), (ChatMode::Plan, "plan")];
@@ -58,12 +58,17 @@ impl Speaks for super::OpenCode {
             return None;
         }
         let line = OPTIONS.read(Some(program), args)?;
-        let (program, mut args) = directly(OPTIONS.tool, program, args, line.before)?;
+        let Direct {
+            program,
+            mut args,
+            mut sets,
+        } = directly(OPTIONS.tool, program, args, line.before)?;
         args.push("acp".to_owned());
+        sets.push((SETTINGS.to_owned(), rules()));
         Some(ChatLine {
             program,
             args,
-            sets: vec![(SETTINGS, rules())],
+            sets,
             model: None,
         })
     }

@@ -25,10 +25,15 @@ fn open_in(claude: &Path, pid: u32) -> Option<(Value, String)> {
     id.chars().all(plain).then_some((session, id))
 }
 
+/// The conversation that the Claude Code process `pid` has open now, in the folder `claude`.
+pub fn claude_open_in(claude: &Path, pid: u32) -> Option<String> {
+    let (_, id) = open_in(claude, pid)?;
+    (!id.is_empty()).then_some(id)
+}
+
 /// The conversation that the Claude Code process `pid` has open now.
 pub fn claude_open(home: &Path, pid: u32) -> Option<String> {
-    let (_, id) = open_in(&crate::claude_dir(home), pid)?;
-    (!id.is_empty()).then_some(id)
+    claude_open_in(&crate::claude_dir(home), pid)
 }
 
 /// The conversation that the Claude Code process `pid` has open now, and since when it has had

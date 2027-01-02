@@ -18,7 +18,7 @@ pub struct ChatLine {
     pub program: PathBuf,
     pub args: Vec<String>,
     /// What is set for this one process.
-    pub sets: Vec<(&'static str, String)>,
+    pub sets: Vec<(String, String)>,
     /// The model that its terminal was started with, for a tool that is told it later.
     pub model: Option<String>,
 }
@@ -169,6 +169,18 @@ pub trait Speaks: Sync {
     /// that repeats it by itself.
     fn earlier(&self, _home: &Path, _folder: &Path, _conversation: &str) -> Vec<Heard> {
         Vec::new()
+    }
+
+    /// As [`Speaks::earlier`], for a terminal that was started with `line`: its tool may keep its
+    /// records somewhere else.
+    fn earlier_with(
+        &self,
+        home: &Path,
+        _line: (Option<&str>, &[String]),
+        folder: &Path,
+        conversation: &str,
+    ) -> Vec<Heard> {
+        self.earlier(home, folder, conversation)
     }
 
     /// The conversation that a command line of its terminal names.

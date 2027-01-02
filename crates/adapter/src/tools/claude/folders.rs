@@ -9,10 +9,14 @@ pub(crate) fn folder_name(cwd: &Path) -> String {
     cwd.to_string_lossy().chars().map(plain).collect()
 }
 
+/// Claude Code keeps a folder's conversations in `projects/<folder>` of its own, in `claude`.
+pub(crate) fn claude_project_dir_in(claude: &Path, cwd: &Path) -> PathBuf {
+    claude.join("projects").join(folder_name(cwd))
+}
+
 /// Claude Code keeps a folder's conversations in `projects/<folder>` of its own.
 pub fn claude_project_dir(home: &Path, cwd: &Path) -> PathBuf {
-    let projects = crate::claude_dir(home).join("projects");
-    projects.join(folder_name(cwd))
+    claude_project_dir_in(&crate::claude_dir(home), cwd)
 }
 
 /// The newest conversation of `cwd`; `None` when there is none.

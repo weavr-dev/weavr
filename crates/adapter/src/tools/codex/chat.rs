@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use weavr_types::{ChatMode, Provider, shown_text};
 
 use crate::chat::{Asking, ChatLine, END_BYTES, Heard, Latest, Open, Seen, Speaks};
-use crate::command_line::{Options, directly, same_folder};
+use crate::command_line::{Direct, Options, directly, same_folder};
 use crate::record::{Event, TAIL_BYTES, read_from, since_1970};
 
 const OPTIONS: Options = Options {
@@ -62,13 +62,17 @@ fn asks(id: &str, method: &str, params: Value) -> String {
 impl Speaks for super::Codex {
     fn line(&self, program: &str, args: &[String], conversation: &str) -> Option<ChatLine> {
         let line = OPTIONS.read(Some(program), args)?;
-        let (program, mut args) = directly(OPTIONS.tool, program, args, line.before)?;
+        let Direct {
+            program,
+            mut args,
+            sets,
+        } = directly(OPTIONS.tool, program, args, line.before)?;
         args.push("app-server".to_owned());
-        is_id(conversation).then(|| ChatLine {
+        is_id(conversation).then_some(ChatLine {
             program,
             args,
+            sets,
             model: line.model,
-            ..ChatLine::default()
         })
     }
 
