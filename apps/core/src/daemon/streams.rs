@@ -716,7 +716,8 @@ mod tests {
         let service = service();
         let local: &dyn Local = &*service.handler;
         for (pid, id) in [(7, "b1"), (8, "b2")] {
-            let mut agent = super::super::followed::Followed::of("");
+            let mut agent =
+                super::super::followed::Followed::in_session("", std::path::Path::new(""), None);
             agent.record = Some(Box::new(Record(id)));
             service.handler.tasks.lock().unwrap().insert(pid, agent);
         }

@@ -16,14 +16,6 @@ pub(super) struct Followed {
 }
 
 impl Followed {
-    #[cfg(test)]
-    pub fn of(agent: &str) -> Followed {
-        Followed {
-            record: weavr_adapter::tasks(agent),
-            unknown: Vec::new(),
-        }
-    }
-
     /// One that runs in a session which was started with `spec`.
     pub fn in_session(agent: &str, home: &Path, spec: Option<&CommandSpec>) -> Followed {
         let line = spec.map(|spec| (spec.program.as_deref(), spec.args.as_slice()));
