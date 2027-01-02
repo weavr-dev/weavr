@@ -21,9 +21,25 @@ pub struct Background {
     /// Some of it stands only where it began, and those rows scroll away. Then the screen has
     /// not the last word on how much there is.
     passing: bool,
+    /// There is no screen: only the record tells of it.
+    unseen: bool,
 }
 
 impl Background {
+    /// For an agent without a terminal: what runs stands in its record alone.
+    pub fn of_record() -> Background {
+        Background {
+            passing: true,
+            unseen: true,
+            ..Background::default()
+        }
+    }
+
+    /// Whether the record has to be read to know what runs.
+    pub fn needs_record(&self) -> bool {
+        self.unseen || !self.children.is_empty()
+    }
+
     /// The same work as the agent's own record has it, with names. The screen has the last word
     /// on how much there is: a record that disagrees names only what can be told for certain.
     pub fn named_from(self, record: Vec<Child>) -> Vec<Child> {
@@ -201,7 +217,7 @@ impl BackgroundRows {
         Some(Background {
             children,
             exact: !counted.is_empty(),
-            passing: false,
+            ..Background::default()
         })
     }
 
@@ -235,8 +251,8 @@ impl BackgroundRows {
         );
         Background {
             children,
-            exact: false,
             passing: !self.begun.is_empty(),
+            ..Background::default()
         }
     }
 
@@ -267,6 +283,17 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use crate::{Stage, Templates};
+
+    /// `session-22`, S-8.
+    #[test]
+    fn without_a_screen_the_record_says_all() {
+        let work = vec![Child::new(Kind::Shell, Some("Testleri koş".into()))];
+        let unseen = Background::of_record();
+        assert!(unseen.needs_record());
+        assert_eq!(unseen.named_from(work.clone()), work);
+        assert!(!Background::default().needs_record());
+        assert_eq!(Background::default().named_from(work), []);
+    }
 
     fn read(program: &str, screen: &str) -> Option<Vec<Child>> {
         let templates = Templates::load(None);

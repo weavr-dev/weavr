@@ -532,8 +532,8 @@ impl DaemonHandler {
         let stages = seen.into_iter().map(|a| {
             // A record is read once there was something in it to name, or the screen told
             // nothing; from then on also to learn that this ended.
-            let shows = |b: &weavr_adapter::Background| !b.children.is_empty();
-            let mut agent = match a.covered || a.background.as_ref().is_some_and(shows) {
+            let needs = weavr_adapter::Background::needs_record;
+            let mut agent = match a.covered || a.background.as_ref().is_some_and(needs) {
                 true => Some(
                     tasks
                         .entry(a.pid)

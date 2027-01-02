@@ -999,7 +999,7 @@ impl DaemonHandler {
                 known: true,
                 pid: self.registry.pid(&info.id)?,
                 stage: Some(chat.stage()),
-                background: Some(weavr_adapter::Background::default()),
+                background: Some(weavr_adapter::Background::of_record()),
                 covered: false,
             })
         };
