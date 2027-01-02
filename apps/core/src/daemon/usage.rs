@@ -20,6 +20,12 @@ const TOOL_LIMIT: Duration = Duration::from_secs(20);
 /// Two windows that ask at once, or one that is pressed again and again, start no program twice.
 const STILL_NEW: Duration = Duration::from_secs(30);
 
+/// So long a number stands against a lower one. Then nobody says it any longer, and the account
+/// may have got more.
+const STANDS_MS: i64 = 60 * 60 * 1000;
+/// Two that renew within this renew at once.
+const AT_ONCE_MS: i64 = 60 * 1000;
+
 #[derive(Default)]
 pub(super) struct Usage {
     /// By the tool's stable name.
@@ -55,7 +61,14 @@ impl Usage {
         }
     }
 
+    /// Every terminal tells what its own last answer said, also one that has rested for hours: an
+    /// older word does not hide a newer one.
     fn told(&self, provider: Provider, limits: Vec<UsageLimit>, now_ms: i64) {
+        let mut said = self.said();
+        let kept = said.get(provider.id());
+        if kept.is_some_and(|kept| kept.is_newer_than(&limits, now_ms)) {
+            return;
+        }
         let told = Told {
             provider,
             asked: Instant::now(),
@@ -63,7 +76,7 @@ impl Usage {
             read_at_ms: Some(now_ms),
             trouble: None,
         };
-        self.said().insert(provider.id(), told);
+        said.insert(provider.id(), told);
     }
 
     /// `running`: the tools with an agent here, by their stable name and the one for people.
@@ -133,6 +146,26 @@ impl Usage {
 }
 
 impl Told {
+    /// What is used only grows until it is renewed.
+    fn is_newer_than(&self, limits: &[UsageLimit], now_ms: i64) -> bool {
+        if self.limits.is_empty() {
+            return false;
+        }
+        let stands = self.read_at_ms.is_some_and(|at| now_ms - at < STANDS_MS);
+        limits.iter().any(|new| {
+            let Some(renews) = new.renews_at_ms else {
+                return false;
+            };
+            let same = |kept: &&UsageLimit| {
+                let at = kept.renews_at_ms.unwrap_or(i64::MIN);
+                (kept.window_mins, &kept.about) == (new.window_mins, &new.about)
+                    && at.abs_diff(renews) < AT_ONCE_MS.unsigned_abs()
+            };
+            let kept = self.limits.iter().find(same);
+            renews <= now_ms || stands && kept.is_some_and(|k| k.used_percent > new.used_percent)
+        })
+    }
+
     fn view(&self) -> ToolUsage {
         ToolUsage {
             tool: self.provider.id().to_owned(),
@@ -297,6 +330,34 @@ mod tests {
         let claude = after.iter().find(|t| t.tool == "claude-code").unwrap();
         assert_eq!((&claude.limits, claude.read_at_ms), (&limit(91), Some(7)));
         assert_eq!(claude.trouble, None);
+    }
+
+    /// Each Claude Code tells what its own last answer said. One that rests says an old number
+    /// whenever its line is drawn anew.
+    #[test]
+    fn an_older_number_of_another_terminal_does_not_hide_the_newer_one() {
+        const HOUR: i64 = 60 * 60 * 1000;
+        let limits = |week: u8, ends: i64| {
+            vec![UsageLimit {
+                window_mins: Some(10_080),
+                about: None,
+                used_percent: week,
+                renews_at_ms: Some(ends),
+            }]
+        };
+        let usage = Usage::default();
+        let shown = || usage.said()[TELLS_BY_ITSELF.id()].limits[0].used_percent;
+        usage.told(TELLS_BY_ITSELF, limits(99, 9 * HOUR), HOUR);
+        usage.told(TELLS_BY_ITSELF, limits(97, 9 * HOUR), HOUR + 5);
+        assert_eq!(shown(), 99);
+        // A week that is over says nothing about the one that runs.
+        usage.told(TELLS_BY_ITSELF, limits(100, HOUR / 2), HOUR + 6);
+        assert_eq!(shown(), 99);
+        // The account got more, and nobody says the old number any longer.
+        usage.told(TELLS_BY_ITSELF, limits(50, 9 * HOUR), 3 * HOUR);
+        assert_eq!(shown(), 50);
+        usage.told(TELLS_BY_ITSELF, limits(2, 200 * HOUR), 3 * HOUR + 1);
+        assert_eq!(shown(), 2);
     }
 
     /// AC-4: the old value stays with its time.

@@ -846,9 +846,13 @@ impl DaemonHandler {
         size: TermSize,
         by: Option<&SessionId>,
     ) -> Response {
-        let started = self
-            .registry
-            .start_as(alias, self.named(spec), run, size, by);
+        // What a shell runs first tells its limits like what is started without one.
+        let run = run.map(|run| CommandSpec {
+            args: self.telling_limits(run),
+            ..run.clone()
+        });
+        let spec = self.named(spec);
+        let started = self.registry.start_as(alias, spec, run.as_ref(), size, by);
         // A shared workspace or computer has it at once, not at the link's next beat.
         if started.is_ok() && self.sharing() {
             self.publish();
