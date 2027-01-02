@@ -109,7 +109,9 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 37: [`Request::AgentEntries`], [`Request::AgentEntrySet`], [`Request::AgentEntryRemove`],
 /// [`Request::AgentEntriesAll`], [`Request::StartEntry`], [`Request::ShellCommandRead`].
-pub const CONTRACT: u32 = 37;
+///
+/// 38: [`Request::TokenCounts`], [`Request::CountTokens`].
+pub const CONTRACT: u32 = 38;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -564,6 +566,17 @@ pub enum Request {
     /// [`Response::ShellCommand`], or the code `no_such_shell_command`. It does not run.
     ShellCommandRead {
         name: String,
+    },
+    /// What the agents used on the last `days` days (`adapter-21`), 30 at most;
+    /// [`Response::TokenCounts`]. A person's only, like the one below.
+    TokenCounts {
+        days: u16,
+    },
+    /// Whether the records of this entry are read. Turned off, what was counted is deleted.
+    /// [`Response::TokenCounts`] of 30 days.
+    CountTokens {
+        entry: String,
+        on: bool,
     },
     /// Starts an agent as its entry says, full access included: a person pressed it.
     /// [`Response::Session`].
@@ -1466,6 +1479,9 @@ pub enum Response {
     },
     ShellCommand {
         command: Box<crate::ReadCommand>,
+    },
+    TokenCounts {
+        all: Box<crate::TokenCounts>,
     },
     Artifacts {
         settings: crate::ArtifactSettings,

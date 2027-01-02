@@ -6,6 +6,7 @@ mod folders;
 pub(super) mod resume;
 mod status_line;
 mod tasks;
+mod tokens;
 
 use weavr_types::ChatMode;
 
@@ -42,6 +43,10 @@ impl Tool for Claude {
     /// Real tests: `tests/real_providers.rs` (`claude_*`).
     fn support(&self, _feature: Feature) -> Support {
         Support::Yes
+    }
+
+    fn counts(&self) -> Option<crate::tokens::Counts> {
+        Some(tokens::COUNTS)
     }
 
     fn choices(&self) -> Choices {

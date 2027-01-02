@@ -21,6 +21,7 @@ mod shell;
 mod shell_command;
 mod start;
 mod template;
+mod tokens;
 mod tools;
 mod usage;
 mod versions;
@@ -46,6 +47,7 @@ pub use shell::{is_plain_shell, runs_in_shell, waits_for_commands};
 pub use shell_command::{ShellCommand, is_command_name, shell_command};
 pub use start::{NewAgent, NoStart, start, start_from, without_task};
 pub use template::{Broken, Fitting, Input, Reading, Template, Templates, built_in};
+pub use tokens::{Counts, Lines, Used, counts};
 pub use tools::claude::{
     CLASSIC_SCREEN, ClaudeOpen, Known, STATUS_LINE_FILE, TELLS_BY_ITSELF, claude_open_since,
     claude_project_dir, has_status_line, limits_told, naming, settings_folder,

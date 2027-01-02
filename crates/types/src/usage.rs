@@ -17,3 +17,41 @@ pub struct UsageLimit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renews_at_ms: Option<i64>,
 }
+
+/// How many tokens were used (`adapter-21`). What was read from and written to the cache stands
+/// apart: it is mostly the same text again (T-4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tokens {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_written: u64,
+}
+
+impl Tokens {
+    pub fn is_none(&self) -> bool {
+        *self == Tokens::default()
+    }
+
+    /// Each number with that of `other`.
+    fn with(self, other: Tokens, both: fn(u64, u64) -> u64) -> Tokens {
+        Tokens {
+            input: both(self.input, other.input),
+            output: both(self.output, other.output),
+            cache_read: both(self.cache_read, other.cache_read),
+            cache_written: both(self.cache_written, other.cache_written),
+        }
+    }
+
+    #[must_use]
+    pub fn plus(self, other: Tokens) -> Tokens {
+        self.with(other, u64::saturating_add)
+    }
+
+    /// What came since `before`.
+    #[must_use]
+    pub fn since(self, before: Tokens) -> Tokens {
+        self.with(before, u64::saturating_sub)
+    }
+}

@@ -4,7 +4,10 @@
 //! `trial`).
 
 mod chat;
+mod tokens;
 mod trial;
+#[cfg(test)]
+pub(crate) use tokens::totals_in;
 
 use weavr_types::ChatMode;
 
@@ -123,6 +126,10 @@ impl Tool for OpenCode {
     }
 
     /// Its interface has no option for the model, so a conversation is made with it first.
+    fn counts(&self) -> Option<crate::tokens::Counts> {
+        Some(tokens::COUNTS)
+    }
+
     fn choices(&self) -> Choices {
         Choices {
             may: &[(ChatMode::All, &["--auto"])],

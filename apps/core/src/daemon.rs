@@ -25,6 +25,7 @@ pub(crate) mod servers;
 mod sharing;
 mod starting;
 pub(crate) mod streams;
+mod tokens;
 mod typed;
 mod usage;
 
@@ -231,6 +232,7 @@ struct DaemonHandler {
     artifacts: publishing::Publishing,
     scheduled: scheduled::Scheduled,
     entries: entries::KeptEntries,
+    tokens: tokens::Counting,
     servers: servers::Servers,
     usage: usage::Usage,
     chats: chat::Chats,
@@ -317,6 +319,7 @@ impl DaemonHandler {
             artifacts: publishing::Publishing::load(paths),
             scheduled: scheduled::Scheduled::load(paths),
             entries: entries::KeptEntries::load(paths),
+            tokens: tokens::Counting::load(paths),
             servers: servers::Servers::load(paths),
             usage: usage::Usage::default(),
             chats: chat::Chats::default(),
@@ -1103,6 +1106,8 @@ impl DaemonHandler {
             Request::AgentEntries => self.entries(),
             Request::AgentEntrySet { entry } => self.set_entry(*entry),
             Request::ShellCommandRead { name } => self.read_shell_command(&name),
+            Request::TokenCounts { days } => self.token_counts(days),
+            Request::CountTokens { entry, on } => self.count_tokens(&entry, on),
             Request::AgentEntryRemove { id } => self.remove_entry(&id),
             Request::AgentEntriesAll { may, first } => self.set_all_entries(may, first),
             Request::StartEntry {
