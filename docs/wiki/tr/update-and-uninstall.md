@@ -9,7 +9,7 @@ group: Başlangıç
 
 ## Güncellemeler kendiliğinden gelir
 
-Weavr günde bir kez weavr.dev adresinde yeni sürüm arar. Varsa GitHub'a da sorar ve yeni sürümü ancak ikisi de aynı dosyayı gösteriyorsa kurar. İki yerden yalnızca birini değiştiren biri sana bu yolla başka bir program getiremez. Uygulama da aynı şekilde güncellenir.
+Weavr saatte bir weavr.dev adresinde yeni sürüm arar. Varsa GitHub'a da sorar ve yeni sürümü ancak ikisi de aynı dosyayı gösteriyorsa kurar. İki yerden yalnızca birini değiştiren biri sana bu yolla başka bir program getiremez. Uygulama da aynı şekilde güncellenir.
 
 Güncelleme hiçbir terminali bitirmez: çalışanlar eldeki sürümle sürer. Bir şey kurulamadıysa eldeki sürüm kalır. Hangi iletinin ne anlama geldiğini [sorun giderme](troubleshooting.md) sayfası söyler.
 

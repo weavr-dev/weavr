@@ -11,7 +11,7 @@
 #
 #   WEAVR_VERSION        a release (default: latest)
 #   WEAVR_INSTALL_DIR    where the two programs go
-#   WEAVR_NO_AUTO_UPDATE 1 turns off the daily look for a new version (weavr update --off):
+#   WEAVR_NO_AUTO_UPDATE 1 turns off the hourly look for a new version (weavr update --off):
 #                        curl -fsSL https://weavr.dev/install.sh | WEAVR_NO_AUTO_UPDATE=1 sh
 #   WEAVR_RELEASES_URL   where releases come from (tests)
 
@@ -122,8 +122,8 @@ esac
 say "installing weavr $release_version ($target)..." "weavr $release_version kuruluyor ($target)..."
 # Before anything changes, so that whoever does not want it can stop here.
 if [ "${WEAVR_NO_AUTO_UPDATE:-}" != 1 ]; then
-    say "unless you turn it off, Weavr looks on weavr.dev once a day for a new version and installs it. To turn it off: weavr update --off" \
-        "sen kapatmadıkça Weavr günde bir kez weavr.dev'de yeni sürüme bakar ve onu kurar. Kapatmak için: weavr update --off"
+    say "unless you turn it off, Weavr looks on weavr.dev every hour for a new version and installs it. To turn it off: weavr update --off" \
+        "sen kapatmadıkça Weavr saatte bir weavr.dev'de yeni sürüme bakar ve onu kurar. Kapatmak için: weavr update --off"
 fi
 # Whoever changed what weavr.dev offers would have to change the release at GitHub as well. The
 # address is made here and not read from the list. Weavr's own updates ask the same.

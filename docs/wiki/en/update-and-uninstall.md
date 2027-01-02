@@ -9,7 +9,7 @@ group: Start
 
 ## Updates come by themselves
 
-Once a day Weavr looks at weavr.dev for a new version. If there is one, it also asks GitHub, and installs the new version only if both name the same file. Somebody who changes only one of the two places cannot bring you another program this way. The app is updated in the same way.
+Every hour Weavr looks at weavr.dev for a new version. If there is one, it also asks GitHub, and installs the new version only if both name the same file. Somebody who changes only one of the two places cannot bring you another program this way. The app is updated in the same way.
 
 An update never ends a terminal: what runs goes on with the version it has. If nothing could be installed, you keep the version you have. [Troubleshooting](troubleshooting.md) says what each message means.
 
@@ -28,7 +28,7 @@ The new version is used after a restart of Weavr. Weavr offers the restart and w
 
 Turned off, Weavr asks neither weavr.dev nor GitHub by itself. In the terminal interface the same is under **Settings** → **Weavr**. Give the commands in a terminal outside Weavr: inside one, all but `weavr update --check` are refused.
 
-To install Weavr without the daily look from the start, set `WEAVR_NO_AUTO_UPDATE` to `1` first: see [the options of the installer](install.md).
+To install Weavr without this look from the start, set `WEAVR_NO_AUTO_UPDATE` to `1` first: see [the options of the installer](install.md).
 
 Which version you have stands in the app under **Settings** → **About**. As a command:
 

@@ -69,7 +69,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr fe
 | The entry for the start at sign-in goes with the app on Windows | weavr-app `packaging/windows/uninstall.ps1:43` (`StartupApproved`) |
 | And on a Mac | weavr-app `packaging/macos/uninstall.sh:22` (`dev.weavr.app.plist`) |
 | An uninstaller from before does not know it | weavr `docs/specs/2026-12-29-session-13.md:135` (`has the uninstaller of that time`) |
-| Once a day, only if GitHub names the same file, no terminal ends | weavr `apps/weavr/messages/en.json:1189` (`key:tui.updates.about_automatic`) |
+| Every hour, only if GitHub names the same file, no terminal ends | weavr `apps/weavr/messages/en.json:1189` (`key:tui.updates.about_automatic`) |
 | Both have to name the same file, for the app too | weavr `docs/specs/2026-12-26-update-3.md:71` (`AC-4 the same for the App alone`) |
 | Turned off, neither is asked | weavr `apps/core/src/updates.rs:260` (`!state.off && (soon`) |
 | Options of the command | `weavr update --help`: --check |
@@ -444,7 +444,7 @@ Made by `check/sources.py` from `check/sources.txt`. Lines are those of weavr fe
 | Its connection is apart from the account | weavr `docs/specs/2026-12-26-count-1.md:203` (`AC-15`) |
 | What is kept of it | weavr `docs/specs/2026-12-26-count-1.md:127` (`### 3.5 At the other end`) |
 | The terminal interface asks once | weavr `apps/weavr/src/tui/count.rs:103` (`pub fn count_due`) |
-| The looks for a new version | weavr `README.md:141` (`once a day it asks weavr.dev`) |
+| The looks for a new version | weavr `README.md:141` (`every hour it asks weavr.dev`) |
 | What GitHub learns | weavr `docs/specs/2026-12-26-update-3.md:48` (`## 5. What GitHub learns`) |
 | What two places do not protect | weavr `docs/specs/2026-12-26-update-3.md:52` (`## 6. What this does not protect`) |
 | What mods reach | weavr `README.md:149` (`a mod reaches only the addresses`) |

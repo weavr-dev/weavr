@@ -119,7 +119,7 @@ Set one of these variables before you run the installer:
 | `WEAVR_VERSION` | Installs this version, not the newest. Not for the app, which always comes in its newest version |
 | `WEAVR_INSTALL_DIR` | Puts the programs into this folder |
 | `WEAVR_NO_MODIFY_PATH` | With the value `1`, leaves your PATH alone (Windows) |
-| `WEAVR_NO_AUTO_UPDATE` | With the value `1`, turns off the [daily look for a new version](update-and-uninstall.md), for the app too |
+| `WEAVR_NO_AUTO_UPDATE` | With the value `1`, turns off the [hourly look for a new version](update-and-uninstall.md), for the app too |
 
 In PowerShell, before the line that installs:
 
@@ -133,7 +133,7 @@ On Linux and macOS, in the same line:
 curl -fsSL https://weavr.dev/install.sh | WEAVR_NO_AUTO_UPDATE=1 sh
 ```
 
-Install from a terminal outside Weavr. Inside one the daily look stays on, and the installer says so.
+Install from a terminal outside Weavr. Inside one the hourly look stays on, and the installer says so.
 
 ### One certain version
 

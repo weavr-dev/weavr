@@ -54,7 +54,7 @@ Who can be asked | w:crates/adapter/src/features.rs | pub fn can_answer
 The entry for the start at sign-in goes with the app on Windows | a:packaging/windows/uninstall.ps1 | StartupApproved
 And on a Mac | a:packaging/macos/uninstall.sh | dev.weavr.app.plist
 An uninstaller from before does not know it | w:docs/specs/2026-12-29-session-13.md | has the uninstaller of that time
-Once a day, only if GitHub names the same file, no terminal ends | w:apps/weavr/messages/en.json | key:tui.updates.about_automatic
+Every hour, only if GitHub names the same file, no terminal ends | w:apps/weavr/messages/en.json | key:tui.updates.about_automatic
 Both have to name the same file, for the app too | w:docs/specs/2026-12-26-update-3.md | AC-4 the same for the App alone
 Turned off, neither is asked | w:apps/core/src/updates.rs | !state.off && (soon
 Options of the command | h:update | --check
@@ -372,7 +372,7 @@ What the daily count sends, and only after a yes | w:docs/specs/2026-12-26-count
 Its connection is apart from the account | w:docs/specs/2026-12-26-count-1.md | AC-15
 What is kept of it | w:docs/specs/2026-12-26-count-1.md | ### 3.5 At the other end
 The terminal interface asks once | w:apps/weavr/src/tui/count.rs | pub fn count_due
-The looks for a new version | w:README.md | once a day it asks weavr.dev
+The looks for a new version | w:README.md | every hour it asks weavr.dev
 What GitHub learns | w:docs/specs/2026-12-26-update-3.md | ## 5. What GitHub learns
 What two places do not protect | w:docs/specs/2026-12-26-update-3.md | ## 6. What this does not protect
 What mods reach | w:README.md | a mod reaches only the addresses

@@ -12,11 +12,12 @@ use crate::ipc::{Response, refusal};
 /// Not while a person waits for the service they just started.
 pub(crate) const FIRST_LOOK: Duration = Duration::from_secs(3 * 60);
 /// How often it is asked whether a look is due. Short, for computers that sleep a lot.
-pub(crate) const TURN: Duration = Duration::from_secs(60 * 60);
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+pub(crate) const TURN: Duration = Duration::from_secs(10 * 60);
+/// So long after a look comes the next one.
+const LOOK_MS: i64 = 60 * 60 * 1000;
 /// A service that does not start is started again and again; not each time a look.
 const CURE_MS: i64 = 10 * 60 * 1000;
-/// After these the next turn looks again, not the next day: a connection comes back, GitHub gets
+/// After these the next turn looks again: a connection comes back, GitHub gets
 /// the release, or somebody repairs what differed (`update-3`).
 const SOON: [&str; 4] = [
     "update_unreachable",
@@ -252,12 +253,12 @@ fn build(release: &Release) -> String {
     format!("{}+{}", release.version, release.commit)
 }
 
-/// Once a day, and after a problem in `SOON` the next turn. A clock that was set back does not
+/// Every hour, and after a problem in `SOON` the next turn. A clock that was set back does not
 /// put it off.
 fn due(state: &State, now_ms: i64) -> bool {
     let since = now_ms.saturating_sub(state.checked_at_ms);
     let soon = (state.problem.as_deref()).is_some_and(|problem| SOON.contains(&problem));
-    !state.off && (soon || !(0..DAY_MS).contains(&since))
+    !state.off && (soon || !(0..LOOK_MS).contains(&since))
 }
 
 #[cfg(test)]
@@ -266,8 +267,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn it_looks_once_a_day_unless_turned_off() {
-        let day = |state: State, passed: i64| {
+    fn it_looks_every_hour_unless_turned_off() {
+        let looks = |state: State, passed: i64| {
             let state = State {
                 checked_at_ms: 1_000_000,
                 ..state
@@ -279,9 +280,9 @@ mod tests {
             ..State::default()
         };
         assert!(due(&State::default(), 1_800_000_000_000), "never looked");
-        assert!(!day(State::default(), DAY_MS - 1));
-        assert!(day(State::default(), DAY_MS));
-        assert!(day(State::default(), -5), "the clock was set back");
+        assert!(!looks(State::default(), 60 * 60 * 1000 - 1));
+        assert!(looks(State::default(), 60 * 60 * 1000));
+        assert!(looks(State::default(), -5), "the clock was set back");
         // update-3 AC-2: what GitHub did not confirm is asked again, like what was not reached.
         for code in [
             "update_unreachable",
@@ -289,14 +290,14 @@ mod tests {
             "update_not_at_github",
             "update_sources_differ",
         ] {
-            assert!(day(failed(code), 1), "{code}");
+            assert!(looks(failed(code), 1), "{code}");
         }
-        assert!(!day(failed("update_checksum"), 1));
+        assert!(!looks(failed("update_checksum"), 1));
         let off = State {
             off: true,
             ..failed("update_unreachable")
         };
-        assert!(!day(off, DAY_MS * 9));
+        assert!(!looks(off, LOOK_MS * 9));
     }
 
     #[test]
@@ -309,7 +310,7 @@ mod tests {
         assert!(cure_due(&State::default(), 1_800_000_000_000));
         assert!(!cure_due(&checked(false), 1_000_000 + CURE_MS - 1));
         assert!(cure_due(&checked(false), 1_000_000 + CURE_MS));
-        assert!(!cure_due(&checked(true), 1_000_000 + DAY_MS));
+        assert!(!cure_due(&checked(true), 1_000_000 + LOOK_MS));
     }
 
     /// update-3 AC-4: the app's other failures are only logged, this one is said everywhere.
