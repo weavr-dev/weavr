@@ -359,6 +359,10 @@ async fn one_that_was_typed_in_a_shell_goes_there_and_back() {
         again.iter().any(|a| a == "--remote-control"),
         "as before: {again:?}"
     );
+    assert!(
+        again.iter().any(|a| a.ends_with("claude-status-line.json")),
+        "it tells its limits: {again:?}"
+    );
     // And once more, from the shell that Weavr began.
     let (again, _) = place.opened(&session.id).await;
     assert_eq!(answers(&place.read(&again.id).await).len(), 6);
