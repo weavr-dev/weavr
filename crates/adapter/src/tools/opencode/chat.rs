@@ -63,6 +63,10 @@ impl Speaks for super::OpenCode {
             mut args,
             mut sets,
         } = directly(OPTIONS.tool, program, args, line.before)?;
+        // So would those that stand before it in the line.
+        if sets.iter().any(|(name, _)| name == SETTINGS) {
+            return None;
+        }
         args.push("acp".to_owned());
         sets.push((SETTINGS.to_owned(), rules()));
         Some(ChatLine {
@@ -217,6 +221,17 @@ mod tests {
     }
 
     /// AC-3, M-6, M-7.
+    /// Ours would take the place of the settings that the person gave it, without a word.
+    #[test]
+    fn a_tool_with_settings_of_its_own_in_the_line_is_no_chat() {
+        let line = |sets: &str| {
+            let args = [sets, "/bin/opencode"].map(str::to_owned);
+            super::super::OpenCode.line("/usr/bin/env", &args, "ses_1a")
+        };
+        assert!(line("OPENCODE_CONFIG_CONTENT={\"theme\":\"şeker\"}").is_none());
+        assert!(line("OPENCODE_CONFIG=/home/elif/own.json").is_some());
+    }
+
     #[test]
     fn the_lines_there_and_back() {
         let given = words("--auto --session ses_old --prompt=fix");
