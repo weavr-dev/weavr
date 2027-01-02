@@ -90,6 +90,18 @@ pub struct ClaudeTasks {
     ends: Vec<(String, String)>,
     /// Some of the subagents' records are left for the next look.
     behind: bool,
+    /// Where the process keeps its files, if its line says so.
+    folder: Option<PathBuf>,
+}
+
+impl ClaudeTasks {
+    /// Of a process whose files are in `folder`.
+    pub fn within(folder: PathBuf) -> ClaudeTasks {
+        ClaudeTasks {
+            folder: Some(folder),
+            ..ClaudeTasks::default()
+        }
+    }
 }
 
 /// The record of a conversation or of a subagent, followed as it grows.
@@ -282,7 +294,7 @@ impl ClaudeTasks {
 
     /// Reads what is new; whether the process says of itself that it is busy.
     fn follow(&mut self, home: &Path, pid: u32, utc: fn(i64) -> String) -> Option<bool> {
-        let claude = crate::claude_dir(home);
+        let claude = (self.folder.clone()).unwrap_or_else(|| crate::claude_dir(home));
         let (session, conversation) = open_in(&claude, pid)?;
         // The work outlives a conversation its owner cleared; its end is told in the next one.
         if conversation != self.conversation {

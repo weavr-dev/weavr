@@ -135,7 +135,9 @@ pub(crate) fn directly(
         }
         let word = &args[at];
         let is_path = Path::new(word).components().count() > 1;
-        let (program, args) = match is_path && !is_script(word) {
+        // A script of npm is found again, with the Node.js that runs it.
+        let by_node = before > at + 1;
+        let (program, args) = match is_path && !is_script(word) && !by_node {
             true => (PathBuf::from(word), Vec::new()),
             false => to_start(tool.id(), tool.program()),
         };

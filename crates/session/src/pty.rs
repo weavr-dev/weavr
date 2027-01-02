@@ -133,7 +133,33 @@ fn found_on(path: &std::ffi::OsStr, program: &str) -> Option<std::path::PathBuf>
     folders.flat_map(files).find(|file| file.is_file())
 }
 
+/// What a line `env NAME=value … program` starts, and what it sets: Windows has no `env`.
+struct Behind {
+    itself: CommandSpec,
+    set: Vec<(String, Option<String>)>,
+}
+
+fn without_env(spec: &CommandSpec) -> Option<Behind> {
+    let program = spec.program.as_deref()?;
+    let at = weavr_types::behind_env(program, &spec.args).filter(|_| cfg!(windows))?;
+    let set = spec.args[..at].iter().filter_map(|word| {
+        let (name, value) = word.split_once('=')?;
+        (!name.is_empty()).then(|| (name.to_owned(), Some(value.to_owned())))
+    });
+    Some(Behind {
+        set: set.collect(),
+        itself: CommandSpec {
+            program: Some(spec.args[at].clone()),
+            args: spec.args[at + 1..].to_vec(),
+            cwd: spec.cwd.clone(),
+        },
+    })
+}
+
 fn command(spec: &CommandSpec, told: &Told) -> CommandBuilder {
+    if let Some(Behind { itself, set }) = without_env(spec) {
+        return command(&itself, &[told, &set].concat());
+    }
     let mut command = match &spec.program {
         Some(program) => {
             let mut command = CommandBuilder::new(found(program));
@@ -645,6 +671,26 @@ mod tests {
         for exact in ["tool.cmd", r"a\tool", "./tool"] {
             assert_eq!(found_on(&path, exact), None, "{exact}");
         }
+    }
+
+    /// `adapter-20` E-17.
+    #[cfg(windows)]
+    #[test]
+    fn a_line_with_variables_sets_them_where_there_is_no_env() {
+        let words = ["CLAUDE_CONFIG_DIR=C:\\a b", "TOLD=own", "tool", "--x=1"];
+        let spec = CommandSpec {
+            program: Some("env".into()),
+            args: words.map(String::from).to_vec(),
+            cwd: std::env::temp_dir(),
+        };
+        let told = [("TOLD".to_owned(), Some("all".to_owned()))];
+        let command = command(&spec, &told);
+        assert_eq!(command.get_argv(), &["tool", "--x=1"]);
+        let set = |name| command.get_env(name).unwrap().to_str().unwrap().to_owned();
+        assert_eq!(
+            (set("CLAUDE_CONFIG_DIR").as_str(), set("TOLD").as_str()),
+            (r"C:\a b", "own")
+        );
     }
 
     /// Some tools open the project that `PWD` names, and the service has its own.

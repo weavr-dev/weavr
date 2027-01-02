@@ -6,6 +6,9 @@
 mod chat;
 mod trial;
 
+use weavr_types::ChatMode;
+
+use crate::entries::Choices;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
@@ -120,6 +123,14 @@ impl Tool for OpenCode {
     }
 
     /// Its interface has no option for the model, so a conversation is made with it first.
+    fn choices(&self) -> Choices {
+        Choices {
+            may: &[(ChatMode::All, &["--auto"])],
+            model_apart: true,
+            ..Choices::default()
+        }
+    }
+
     fn starting(&self, program: &Path, new: &NewAgent<'_>) -> Result<Vec<String>, NoStart> {
         let mut args = Vec::new();
         if let Some(model) = new.model {

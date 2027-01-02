@@ -61,6 +61,11 @@ pub(super) fn only(request: &Request) -> bool {
         | Request::ServerSet { .. }
         | Request::ServerShow { .. }
         | Request::ServerStart { .. }
+        | Request::AgentEntries
+        | Request::AgentEntrySet { .. }
+        | Request::AgentEntryRemove { .. }
+        | Request::AgentEntriesAll { .. }
+        | Request::StartEntry { .. }
         | Request::Jobs
         | Request::JobSet { .. }
         | Request::JobDelete { .. }

@@ -8,6 +8,7 @@ mod background;
 mod chat;
 mod command_line;
 mod conversation;
+mod entries;
 mod features;
 mod going_on;
 mod in_shell;
@@ -29,6 +30,7 @@ pub use ask::{Answer, AskError, Question, ask, command_for, parse_output};
 pub use background::Background;
 pub use chat::{Asking, ChatLine, Heard, Latest, Open, Seen, Speaks, on_screen, speaks};
 pub use conversation::conversation_from_args;
+pub use entries::{Choices, choices, gives_all, looks_like_a_key, options_for, without_all};
 pub use features::{Refusal, can_answer, support, support_here};
 pub use going_on::{AtRest, afresh, continues, continuing, named_conversation, open_at_rest};
 pub use in_shell::in_shell;
@@ -48,7 +50,7 @@ pub use tools::claude::{
     status_line_settings, with_status_line,
 };
 pub use tools::codex::{from_a_list, on_the_normal_screen};
-pub use tools::{Conversations, Recorded, Tasks, conversations, tasks};
+pub use tools::{Conversations, Recorded, Tasks, conversations, tasks, tasks_with};
 pub use usage::{NoUsage, is_installed, says_usage, usage};
 pub use versions::{Installed, versions};
 pub use weavr_types::{

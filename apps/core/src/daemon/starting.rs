@@ -6,10 +6,12 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use weavr_adapter::{NewAgent, Templates};
+use weavr_client::AgentEntry;
 use weavr_session::{CommandSpec, SessionInfo, SessionState, TermSize};
 use weavr_types::{Alias, Provider, SessionId};
 
 use super::DaemonHandler;
+use crate::entries::with_variables;
 use crate::ipc::{Caller, Response, refusal};
 
 /// Sessions started from inside one that may run at the same time (G-2, 🟡). An agent that
@@ -78,6 +80,38 @@ impl Starts {
     }
 }
 
+/// The line of a tool with what was set for it. Its options stand before all that is its own: a task
+/// comes last, and what stands behind it is part of it.
+fn with_entry(
+    entry: &AgentEntry,
+    provider: Option<Provider>,
+    found: String,
+    own: Vec<String>,
+) -> Result<(String, Vec<String>), &'static str> {
+    let Some(provider) = provider else {
+        // Where such a tool keeps its files nobody here knows.
+        if !entry.variables.is_empty() {
+            return Err("variables_not_taken");
+        }
+        let program = entry.program.clone().unwrap_or(found);
+        return Ok((program, [entry.args.clone(), own].concat()));
+    };
+    let (_, before) = weavr_types::tool_in(Some(&found), &own).unwrap_or((provider, 0));
+    let (script, own) = own.split_at(before.min(own.len()));
+    let (program, script) = match &entry.program {
+        Some(program) => (program.clone(), Vec::new()),
+        None => (found, script.to_vec()),
+    };
+    let set = weavr_adapter::options_for(provider, entry.effort.as_deref(), entry.may, &entry.args);
+    let args = [script, set, own.to_vec()].concat();
+    // Not recognised, nothing that depends on the tool would work in it, and its task would be given
+    // again with every start.
+    match weavr_types::tool_in(Some(&program), &args) {
+        Some((tool, _)) if tool == provider => Ok((program, args)),
+        _ => Err("program_unknown"),
+    }
+}
+
 /// A new agent, as it was asked for.
 pub(super) struct Wanted {
     pub tool: String,
@@ -97,35 +131,62 @@ impl DaemonHandler {
         too_deep
     }
 
+    /// For an agent that no person started by hand.
     pub(super) fn start_agent(
         &self,
         wanted: &Wanted,
         size: TermSize,
         by: Option<&SessionId>,
     ) -> Response {
-        let by_id = |p: &Provider| p.id() == wanted.tool;
+        self.start_agent_by(wanted, size, by, false)
+    }
+
+    /// As the entry says that `wanted` names: that of a tool, or one that a person added
+    /// (`adapter-20`).
+    pub(super) fn start_agent_by(
+        &self,
+        wanted: &Wanted,
+        size: TermSize,
+        by: Option<&SessionId>,
+        by_hand: bool,
+    ) -> Response {
+        // One that a person added. A name nobody knows is no tool either: never another account.
+        let added = self.entries.now().named(&wanted.tool).cloned();
+        let tool = added.as_ref().map_or(&wanted.tool, |one| &one.tool);
+        let by_id = |p: &Provider| p.id() == tool;
         let provider = Provider::ALL.into_iter().find(by_id);
         let templates = Templates::load(Some(&self.paths.agents_dir()));
-        let named = templates.by_id(&wanted.tool);
+        let named = templates.by_id(tool);
         let named = named.filter(|t| provider.is_none() && t.starts());
         // An id says more than the name of a program, which another tool may have as its id.
-        let by_program = || Provider::from_program(&wanted.tool).filter(|_| named.is_none());
+        let by_program = || Provider::from_program(tool).filter(|_| named.is_none());
         let provider = provider.or_else(by_program);
-        let template = named.or_else(|| templates.of_program(&wanted.tool));
+        let template = named.or_else(|| templates.of_program(tool));
         let template = template.filter(|t| t.starts());
         let name = match (provider, template) {
             (Some(provider), _) => provider.program(),
             (None, Some(template)) => &template.programs[0],
             (None, None) => return refusal("unknown_tool"),
         };
-        let alias = wanted.alias.as_deref().unwrap_or(name);
-        let Ok(alias) = Alias::given(alias) else {
+        let id = match (provider, template) {
+            (Some(provider), _) => provider.id(),
+            (None, Some(template)) => &template.id,
+            (None, None) => return refusal("unknown_tool"),
+        };
+        let entry = self.entry_for(added.as_ref().map_or(id, |one| &one.id), by_hand);
+        let called = added.as_ref().and_then(|one| Alias::from_text(&one.name));
+        let alias = match (&wanted.alias, called) {
+            (None, Some(called)) => Ok(called),
+            (alias, _) => Alias::given(alias.as_deref().unwrap_or(name)),
+        };
+        let Ok(alias) = alias else {
             return refusal("invalid_alias");
         };
         if !wanted.cwd.is_dir() {
             return refusal("folder_missing");
         }
-        let (model, task) = (wanted.model.as_deref(), wanted.task.as_deref());
+        let model = wanted.model.as_deref().or(entry.model.as_deref());
+        let task = wanted.task.as_deref();
         let line = match (provider, template) {
             (None, Some(template)) => weavr_adapter::start_from(&templates, template, model, task),
             (None, None) => return refusal("unknown_tool"),
@@ -137,10 +198,15 @@ impl DaemonHandler {
             }),
         };
         match line {
-            Ok((program, mut args)) => {
+            Ok((program, args)) => {
+                let (program, mut args) = match with_entry(&entry, provider, program, args) {
+                    Ok(line) => line,
+                    Err(code) => return refusal(code),
+                };
                 if self.history_bar.is_on() {
                     args = weavr_adapter::on_the_normal_screen(Some(&program), &args);
                 }
+                let (program, args) = with_variables(&entry.variables, program, args);
                 let spec = CommandSpec {
                     program: Some(program),
                     args,

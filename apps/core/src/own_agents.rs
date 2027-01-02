@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use weavr_adapter::{Answer, AskError, Provider, Question, Stage, conversations};
 use weavr_client::user_home;
-use weavr_session::{SessionRegistry, SessionState, workspace_key};
+use weavr_session::{CommandSpec, SessionRegistry, SessionState, workspace_key};
 use weavr_types::AgentState;
 
 use crate::ipc::{AgentView, SessionView};
@@ -31,8 +31,14 @@ fn state_from_record(home: Option<&PathBuf>, agent: &AgentView) -> AgentState {
 
 /// The conversation an agent has open, as it says itself: the one on its command line may
 /// have been cleared or changed for another one since.
-fn open_now(home: Option<&PathBuf>, provider: Provider, pid: u32) -> Option<String> {
-    conversations(provider)?.open(home?, pid)
+fn open_now(
+    home: Option<&PathBuf>,
+    provider: Provider,
+    spec: Option<&CommandSpec>,
+    pid: u32,
+) -> Option<String> {
+    let line = spec.map(|spec| (spec.program.as_deref(), spec.args.as_slice()));
+    conversations(provider)?.open_with(home?, line.unwrap_or((None, &[])), pid)
 }
 
 /// The agents in the running sessions; `caller` is the process that asks. The state is a guess
@@ -51,13 +57,14 @@ pub(crate) fn list(
             let pid = registry.process(&info.id)?.pid()?;
             let (provider, process) = weavr_adapter::find_agent(&table, pid)?;
             let line = crate::platform::line_of(&process).unwrap_or_default();
+            let spec = registry.spec(&info.id);
             Some(AgentView {
                 session: SessionView {
                     pid: Some(pid),
                     ..crate::ipc::view(info)
                 },
                 provider,
-                conversation: open_now(home.as_ref(), provider, process.pid)
+                conversation: open_now(home.as_ref(), provider, spec.as_ref(), process.pid)
                     .or_else(|| weavr_adapter::conversation_from_args(&line)),
                 ambiguous: false,
                 state: AgentState::Unknown,

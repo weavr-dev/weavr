@@ -5,6 +5,9 @@ mod chat;
 mod tasks;
 mod usage;
 
+use weavr_types::ChatMode;
+
+use crate::entries::Choices;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -29,6 +32,19 @@ impl Tool for Antigravity {
         match feature {
             MatchAnswer | WaitWhenBusy | ReadOnly | NoContextPollution => Support::Yes,
             FindSession | AskInSession | ResumeContext => Support::No,
+        }
+    }
+
+    fn choices(&self) -> Choices {
+        Choices {
+            may: &[
+                (ChatMode::Ask, &["--mode", "default"]),
+                (ChatMode::Edits, &["--mode", "accept-edits"]),
+                (ChatMode::Plan, &["--mode", "plan"]),
+                (ChatMode::Auto, &["--mode", "auto"]),
+                (ChatMode::All, &["--dangerously-skip-permissions"]),
+            ],
+            ..Choices::default()
         }
     }
 

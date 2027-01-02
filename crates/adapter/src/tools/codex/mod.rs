@@ -9,6 +9,9 @@ mod usage;
 
 pub use history::{from_a_list, on_the_normal_screen};
 
+use weavr_types::ChatMode;
+
+use crate::entries::Choices;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -27,6 +30,31 @@ impl Tool for Codex {
         match feature {
             Feature::ReadOnly => Support::No,
             _ => Support::Unverified,
+        }
+    }
+
+    fn choices(&self) -> Choices {
+        Choices {
+            may: &[
+                (
+                    ChatMode::Plan,
+                    &["--sandbox", "read-only", "--ask-for-approval", "never"],
+                ),
+                (
+                    ChatMode::Auto,
+                    &[
+                        "--sandbox",
+                        "workspace-write",
+                        "--ask-for-approval",
+                        "on-request",
+                    ],
+                ),
+                (
+                    ChatMode::All,
+                    &["--dangerously-bypass-approvals-and-sandbox"],
+                ),
+            ],
+            ..Choices::default()
         }
     }
 
