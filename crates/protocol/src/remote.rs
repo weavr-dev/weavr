@@ -49,6 +49,12 @@ pub const QUESTIONS_FEATURE: &str = "questions.1";
 /// The feature with the messages of people of the owner's teams, for their own paired phone or
 /// browser (`conversation-9`).
 pub const MESSAGES_FEATURE: &str = "messages.1";
+/// What a computer lists in `welcome` when its agents that are chats can be opened as such
+/// (`remote-7`).
+pub const CHAT_FEATURE: &str = "chat.1";
+/// Pieces of a chat in one message, and the characters of one.
+pub const MAX_PIECES: usize = 50;
+pub const MAX_PIECE: usize = 16_000;
 /// The most messages in one [`ToBrowser::TalkPage`] or [`ToBrowser::TalkChange`].
 pub const MAX_PAGE: usize = 50;
 /// The most rooms in a [`TalkBody`], and people in a [`ToBrowser::TalkPeople`].
@@ -300,8 +306,168 @@ pub enum FromBrowser {
         up_to: u32,
     },
     TalkClose,
+    /// For the newest pieces of a chat, and to hear of every change in it from now on
+    /// (`remote-7`). It takes the place of the one before.
+    ChatOpen {
+        id: u32,
+        session_id: String,
+    },
+    /// For the pieces before the one with this number.
+    ChatBefore {
+        id: u32,
+        session_id: String,
+        number: u64,
+    },
+    ChatSay {
+        id: u32,
+        session_id: String,
+        text: String,
+    },
+    /// Yes or no to a [`ChatAsk`].
+    ChatAnswer {
+        id: u32,
+        session_id: String,
+        question: String,
+        yes: bool,
+    },
+    ChatStop {
+        id: u32,
+        session_id: String,
+    },
+    ChatMode {
+        id: u32,
+        session_id: String,
+        mode: ChatWay,
+    },
+    ChatModel {
+        id: u32,
+        session_id: String,
+        model: String,
+    },
+    /// For its commands and models.
+    ChatOffers {
+        id: u32,
+        session_id: String,
+    },
+    /// It goes on in a terminal, whose id comes back.
+    ChatToTerminal {
+        id: u32,
+        session_id: String,
+    },
+    ChatClose,
     Pong,
     Bye,
+}
+
+/// What the agent of a chat may do without asking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatWay {
+    Ask,
+    Edits,
+    Plan,
+    Auto,
+    /// Everything. It begins only at the computer.
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatStage {
+    Idle,
+    Working,
+    Asks,
+}
+
+/// A chat, or what changed in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatBody {
+    pub session_id: String,
+    /// These are the newest pieces, and take the place of all that came before.
+    pub fresh: bool,
+    /// With `fresh`: there are older ones.
+    pub more: bool,
+    /// The tool, for people.
+    pub name: String,
+    pub stage: ChatStage,
+    /// It was stopped, and has not ended yet.
+    pub stops: bool,
+    pub mode: ChatWay,
+    pub modes: Vec<ChatWay>,
+    pub question: Option<ChatAsk>,
+    /// In their order. One that changed comes again under its number, whole.
+    pub items: Vec<ChatItem>,
+}
+
+/// The agent wants to do something and may not without its person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatAsk {
+    pub id: String,
+    pub step: String,
+    pub fields: Vec<ChatField>,
+    /// `false`: there is more than is shown here. Then only a no is taken.
+    pub whole: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatField {
+    pub name: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatItem {
+    pub number: u64,
+    /// More than [`MAX_PIECE`]: the rest stands at the computer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
+    #[serde(flatten)]
+    pub piece: ChatPiece,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChatPiece {
+    Said {
+        text: String,
+    },
+    /// `whole` once nothing more is added to it.
+    Answer {
+        text: String,
+        whole: bool,
+    },
+    Step {
+        name: String,
+        about: String,
+        state: ChatStep,
+    },
+    /// A turn that ended in an error.
+    Trouble {
+        text: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatStep {
+    Runs,
+    Done,
+    Failed,
+}
+
+/// Something that can be written after a `/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatCommand {
+    pub name: String,
+    pub about: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hint: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatModel {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -402,6 +568,28 @@ pub enum ToBrowser {
         /// the computer is from before them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         own: Vec<String>,
+    },
+    /// After `chat_open`, and whenever something in it changed (`remote-7`).
+    Chat(ChatBody),
+    /// The answer to `chat_before`, the oldest first.
+    ChatPage {
+        id: u32,
+        session_id: String,
+        items: Vec<ChatItem>,
+        /// There are older ones.
+        more: bool,
+    },
+    /// The answer to `chat_offers`.
+    ChatOffers {
+        id: u32,
+        commands: Vec<ChatCommand>,
+        models: Vec<ChatModel>,
+        /// The id of the one that was chosen here.
+        model: Option<String>,
+    },
+    /// The chat that is followed is over, or a terminal again.
+    ChatGone {
+        session_id: String,
     },
     Ping,
     Bye {
@@ -518,6 +706,9 @@ pub struct SessionState {
     /// file's SHA-256.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Its agent is a chat and has no terminal (`remote-7`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat: bool,
 }
 
 /// A piece of background work in the list (`remote-3`).
@@ -920,7 +1111,7 @@ pub fn control_records(json: &[u8]) -> Vec<Record> {
 }
 
 /// Every `type` [`FromBrowser`] knows.
-const FROM_BROWSER: [&str; 22] = [
+const FROM_BROWSER: [&str; 32] = [
     "hello",
     "attach",
     "detach",
@@ -941,6 +1132,16 @@ const FROM_BROWSER: [&str; 22] = [
     "talk_write",
     "talk_read",
     "talk_close",
+    "chat_open",
+    "chat_before",
+    "chat_say",
+    "chat_answer",
+    "chat_stop",
+    "chat_mode",
+    "chat_model",
+    "chat_offers",
+    "chat_to_terminal",
+    "chat_close",
     "pong",
     "bye",
 ];

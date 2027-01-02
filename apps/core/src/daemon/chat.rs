@@ -16,8 +16,12 @@ use weavr_types::{
     SessionId, StepState, UsageLimit, tool_in,
 };
 
+use weavr_protocol::remote::{self, ChatBody, ChatWay, MAX_PIECES, RemoteError};
+
 use super::{DaemonHandler, SeenAgent, nothing};
 use crate::ipc::{AgentView, ChatView, Response, refusal};
+use crate::remote_access::chat::{self, ChatDoes, ChatLook, MOST_OF_PIECES, Offers};
+use crate::remote_access::ops::No;
 
 /// C-4: a chat that has not answered by then is given up.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(15);
@@ -576,6 +580,81 @@ impl Chat {
         })
     }
 
+    /// A part of it for a phone or a browser of its owner (`remote-7`), and the revision that it
+    /// shows. `None`: it is over.
+    fn part(&self, session: &SessionId, look: ChatLook) -> Option<(ChatBody, u64)> {
+        let now = match look {
+            ChatLook::After(after, wait) => self.wait(wait, |now| now.revision > after),
+            _ => self.now(),
+        };
+        if now.over {
+            return None;
+        }
+        let (mut size, mut revision, mut items) = (0, now.revision, Vec::new());
+        // Whether there is room for one more, which then is in it.
+        let mut takes = |one: &ChatItem| {
+            let (item, long) = chat::item(one);
+            size += long;
+            let fits = items.is_empty() || (size <= MOST_OF_PIECES && items.len() < MAX_PIECES);
+            if fits {
+                items.push(item);
+            }
+            fits
+        };
+        let mut more = false;
+        match look {
+            ChatLook::After(after, _) => {
+                let mut news: Vec<_> = now.items.iter().filter(|(r, _)| *r > after).collect();
+                news.sort_by_key(|(changed, _)| *changed);
+                let mut told = after;
+                for (changed, item) in news {
+                    if !takes(item) {
+                        // The rest comes with the next look.
+                        revision = told;
+                        break;
+                    }
+                    told = *changed;
+                }
+            }
+            ChatLook::Newest | ChatLook::Before(_) => {
+                let end = match look {
+                    ChatLook::Before(number) => number,
+                    _ => u64::MAX,
+                };
+                let older = now.items.iter().rev().filter(|(_, i)| i.number < end);
+                for (_, item) in older {
+                    if !takes(item) {
+                        more = true;
+                        break;
+                    }
+                }
+            }
+        }
+        items.sort_by_key(|item| item.number);
+        let question = now.questions.front().map(|asked| {
+            chat::question(&ChatQuestion {
+                id: asked.id.clone(),
+                step: asked.step.clone(),
+                fields: asked.fields.clone(),
+                whole: asked.whole,
+            })
+        });
+        let modes = self.speaks.modes().iter().copied().map(chat::way);
+        let body = ChatBody {
+            session_id: session.to_string(),
+            fresh: look == ChatLook::Newest,
+            more,
+            name: self.name.clone(),
+            stage: chat::stage(now.state()),
+            stops: now.stops,
+            mode: chat::way(now.may()),
+            modes: modes.collect(),
+            question,
+            items,
+        };
+        Some((body, revision))
+    }
+
     pub fn is_over(&self) -> bool {
         self.now().over
     }
@@ -719,6 +798,71 @@ impl DaemonHandler {
 
     pub(super) fn chat_model(&self, target: &str, model: &str) -> Response {
         self.chat_told(target, |chat| chat.set_model(model))
+    }
+
+    fn remote_chat(&self, session_id: &str) -> Result<(SessionInfo, Arc<Chat>), RemoteError> {
+        // By its id alone, never by a name.
+        let id = SessionId::parse(session_id).map_err(|_| RemoteError::NotFound)?;
+        let found = self.chat_of(id.as_str());
+        found.map_err(|_| RemoteError::NotFound)
+    }
+
+    pub(super) fn chat_part(
+        &self,
+        session_id: &str,
+        look: ChatLook,
+    ) -> Result<(ChatBody, u64), RemoteError> {
+        let (info, chat) = self.remote_chat(session_id)?;
+        chat.part(&info.id, look).ok_or(RemoteError::NotFound)
+    }
+
+    pub(super) fn chat_offers_there(&self, session_id: &str) -> Result<Offers, RemoteError> {
+        let (_, chat) = self.remote_chat(session_id)?;
+        let all = chat.offers();
+        let commands = all.commands.into_iter().map(|one| remote::ChatCommand {
+            name: one.name,
+            about: one.about,
+            hint: one.hint,
+        });
+        let models = all.models.into_iter().map(|one| remote::ChatModel {
+            id: one.id,
+            name: one.name,
+        });
+        Ok((commands.collect(), models.collect(), all.model))
+    }
+
+    pub(super) fn chat_does_there(
+        &self,
+        session_id: &str,
+        does: ChatDoes,
+    ) -> Result<Option<String>, No> {
+        let (info, chat) = self.remote_chat(session_id)?;
+        let done = match does {
+            ChatDoes::Say(text) => chat.say(&text),
+            // R-3: it may be whole here and more than goes out.
+            ChatDoes::Answer { question, yes } => {
+                let seen = chat.part(&info.id, ChatLook::Newest);
+                let asked = seen.and_then(|(body, _)| body.question);
+                match asked.is_some_and(|q| q.id == question && !q.whole) {
+                    true if yes => Err("question_not_whole"),
+                    _ => chat.answer(&question, yes),
+                }
+            }
+            ChatDoes::Stop => chat.stop(),
+            // R-6, also for whoever finds another way here.
+            ChatDoes::Mode(ChatWay::All) => Err("only_at_computer"),
+            ChatDoes::Mode(way) => chat.set_mode(chat::mode(way)),
+            ChatDoes::Model(model) => chat.set_model(&model),
+            ChatDoes::ToTerminal => {
+                let size = TermSize { cols: 80, rows: 24 };
+                return match self.chat_close(info.id.as_str(), size) {
+                    Response::ChatMoved { session, .. } => Ok(Some(session.id)),
+                    Response::Error { code } => Err(No::refused(code)),
+                    _ => Err(RemoteError::StartFailed.into()),
+                };
+            }
+        };
+        done.map(|()| None).map_err(No::refused)
     }
 
     pub(super) fn chat_offers(&self, target: &str) -> Response {

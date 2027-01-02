@@ -25,6 +25,8 @@ pub struct Inside {
     pub background: Option<Vec<Child>>,
     /// The key of the icon that its program has here.
     pub icon: Option<String>,
+    /// The agent is a chat.
+    pub chat: bool,
 }
 
 /// `workspaces` last used first, with the place its owner gave it; `sessions` the running ones,
@@ -84,6 +86,7 @@ pub fn body(
                 }),
                 background_more: work.and_then(|work| number(work.len().checked_sub(MAX_WORK)?)),
                 icon: inside.icon.clone(),
+                chat: inside.chat,
             }
         })
         .collect();
@@ -165,6 +168,7 @@ pub fn alone(all: StateBody, session_id: &str) -> StateBody {
             background: _,
             background_more: _,
             icon: _,
+            chat: _,
         } = session;
         SessionState {
             id,
@@ -177,6 +181,7 @@ pub fn alone(all: StateBody, session_id: &str) -> StateBody {
             background: None,
             background_more: None,
             icon: None,
+            chat: false,
         }
     });
     StateBody {
@@ -323,6 +328,7 @@ mod tests {
             agent: Some(agent),
             background: Some(work),
             icon: Some("0c".repeat(16)),
+            chat: false,
         }
     }
 

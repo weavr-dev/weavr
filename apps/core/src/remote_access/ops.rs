@@ -6,10 +6,11 @@
 use std::fmt;
 use std::sync::Arc;
 
-use weavr_protocol::remote::{RemoteError, StateBody, WorkBody};
+use weavr_protocol::remote::{ChatBody, RemoteError, StateBody, WorkBody};
 use weavr_session::{PtyProcess, TermSize};
 
 use super::access::{Gate, Standing};
+use super::chat::{ChatDoes, ChatLook, Offers};
 use super::messages::{Look, Person};
 use super::questions::{self, Asked};
 use super::store::Switch;
@@ -55,6 +56,11 @@ pub trait Local: Send + Sync + 'static {
     fn write(&self, letter: &Letter, device: &str, may: &dyn Fn() -> bool) -> Result<(), No>;
     /// They read these messages of a room, each by its id and its writer.
     fn read_these(&self, account: &str, room: &str, messages: &[(String, String)]);
+    /// A part of a chat here, and the revision that it shows (`remote-7`).
+    fn chat(&self, session_id: &str, look: ChatLook) -> Result<(ChatBody, u64), RemoteError>;
+    fn chat_offers(&self, session_id: &str) -> Result<Offers, RemoteError>;
+    /// Does it as its person; a new session's id comes back.
+    fn chat_does(&self, session_id: &str, does: ChatDoes) -> Result<Option<String>, No>;
 }
 
 /// A message to people of a team, written on a paired phone or browser.
@@ -171,6 +177,10 @@ pub enum Op {
     },
     Decide(Press),
     Write(Letter),
+    Chat {
+        session_id: String,
+        does: ChatDoes,
+    },
 }
 
 impl Op {
@@ -185,6 +195,7 @@ impl Op {
             } => {
                 return Ok(Some(local.show_server(&server, &session_id, size)?));
             }
+            Op::Chat { session_id, does } => return local.chat_does(&session_id, does),
             Op::Rename { session_id, name } => local.rename(&session_id, &name)?,
             Op::Terminate { session_id } => local.terminate(&session_id)?,
             Op::Decide(press) => decide(&press, local, gate)?,
