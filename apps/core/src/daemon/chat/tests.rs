@@ -29,11 +29,52 @@ fn asks(id: &str, whole: bool) -> Heard {
         whole,
         of: None,
         input: json!({"command": "ls"}),
+        personal: false,
     })
 }
 
 fn view(chat: &Chat, after: u64) -> ChatView {
     chat.view(&id(), after, Duration::ZERO).unwrap()
+}
+
+/// `session-22`, S-3 to S-6: who may do all is told yes, but for what only its person knows; and
+/// once it was stopped nobody says yes any more.
+#[test]
+fn yes_is_said_for_the_person_only_while_they_want_it() {
+    let yes = |does: Does| match does {
+        Does::Tell(words) => words.contains("\"allow\""),
+        other => panic!("{other:?}"),
+    };
+    let chat = chat();
+    chat.hear(asks("q0", true));
+    // There is no process to be told.
+    assert_eq!(chat.set_mode(ChatMode::All), Err("chat_over"));
+    let now = view(&chat, 0);
+    assert_eq!((now.mode, now.question), (ChatMode::All, None));
+    assert!(yes(chat.hear(asks("q1", false))));
+    // What the tool says of itself does not change it.
+    chat.hear(Heard::Mode(ChatMode::Ask));
+    assert_eq!(view(&chat, 0).mode, ChatMode::All);
+    let Heard::Asks(mut which) = asks("q2", true) else {
+        unreachable!()
+    };
+    which.personal = true;
+    assert_eq!(chat.hear(Heard::Asks(which)), Does::Nothing);
+    assert_eq!(view(&chat, 0).question.unwrap().id, "q2");
+
+    chat.hear(Heard::More("Bir".into()));
+    assert_eq!(chat.stop(), Err("chat_over"));
+    let now = view(&chat, 0);
+    assert!(now.stops && now.question.is_none(), "{now:?}");
+    assert!(!yes(chat.hear(asks("q3", true))));
+    chat.hear(Heard::Over(Some("error_during_execution".into())));
+    let now = view(&chat, 0);
+    assert_eq!((now.state, now.stops), (ChatState::Idle, false));
+    let last = &now.items.last().unwrap().piece;
+    assert!(matches!(last, ChatPiece::Answer { .. }), "{last:?}");
+    assert_eq!(chat.stop(), Err("agent_rests"));
+    assert_eq!(chat.set_mode(ChatMode::Ask), Err("chat_over"));
+    assert_eq!(chat.hear(asks("q4", true)), Does::Nothing, "it asks again");
 }
 
 /// AC-2.
@@ -268,6 +309,7 @@ fn a_question_about_a_change_has_the_change_in_it() {
             whole: true,
             of: Some("f".into()),
             input: json!({}),
+            personal: false,
         })
     };
     chat.hear(asks("q1"));

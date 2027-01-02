@@ -8,8 +8,8 @@ use std::time::SystemTime;
 use serde_json::{Value, json};
 use weavr_types::{ChatMode, Provider, shown_text};
 
-use crate::chat::{Asking, ChatLine, END_BYTES, Heard, Latest, Open, Seen, Speaks};
-use crate::command_line::{Direct, Options, directly, same_folder};
+use crate::chat::{self, Asking, ChatLine, END_BYTES, Heard, Latest, Open, Seen, Speaks};
+use crate::command_line::{Direct, Options, directly, same_folder, value_of};
 use crate::record::{Event, TAIL_BYTES, read_from, since_1970};
 
 const OPTIONS: Options = Options {
@@ -34,6 +34,8 @@ const OPTIONS: Options = Options {
 const HELLO: &str = "weavr-hello";
 const LOAD: &str = "weavr-load";
 const TURN: &str = "weavr-turn";
+const STOP: &str = "weavr-stop";
+const MODELS: &str = "weavr-models";
 
 const LOOKED_THROUGH: usize = 16;
 const MOST_ABOUT: usize = 200;
@@ -43,14 +45,16 @@ const MOST_ABOUT: usize = 200;
 /// a plan it cannot even ask, and the sandbox lets it only read.
 fn approval(mode: ChatMode) -> &'static str {
     match mode {
-        ChatMode::Plan => "never",
-        _ => "untrusted",
+        ChatMode::Plan | ChatMode::All => "never",
+        ChatMode::Auto => "on-request",
+        ChatMode::Ask | ChatMode::Edits => "untrusted",
     }
 }
 
 fn sandbox(mode: ChatMode) -> Value {
     match mode {
         ChatMode::Plan => json!({"type": "readOnly", "networkAccess": false}),
+        ChatMode::All => json!({"type": "dangerFullAccess"}),
         _ => json!({"type": "workspaceWrite", "networkAccess": false}),
     }
 }
@@ -84,7 +88,7 @@ impl Speaks for super::Codex {
     }
 
     fn modes(&self) -> &'static [ChatMode] {
-        &[ChatMode::Ask, ChatMode::Plan]
+        &[ChatMode::Ask, ChatMode::Plan, ChatMode::Auto]
     }
 
     fn greets(&self) -> String {
@@ -93,13 +97,16 @@ impl Speaks for super::Codex {
     }
 
     fn says(&self, open: &Open, text: &str, mode: ChatMode) -> String {
-        let params = json!({
+        let mut params = json!({
             "threadId": open.conversation,
             "input": [{"type": "text", "text": text}],
             "approvalPolicy": approval(mode),
             "approvalsReviewer": "user",
             "sandboxPolicy": sandbox(mode),
         });
+        if let Some(model) = &open.model {
+            params["model"] = json!(model);
+        }
         asks(TURN, "turn/start", params)
     }
 
@@ -115,6 +122,39 @@ impl Speaks for super::Codex {
 
     fn mode(&self, _open: &Open, _mode: ChatMode) -> Option<String> {
         None
+    }
+
+    fn stops(&self, open: &Open, turn: Option<&str>) -> Option<String> {
+        let params = json!({"threadId": open.conversation, "turnId": turn?});
+        Some(asks(STOP, "turn/interrupt", params))
+    }
+
+    fn may_there(
+        &self,
+        home: &Path,
+        (program, args): (Option<&str>, &[String]),
+        _folder: &Path,
+        conversation: &str,
+    ) -> Option<ChatMode> {
+        // The newest turn says what held then; before the first one the line does.
+        let file = record_of(home, conversation);
+        let lines = file.map(|f| lines_in(&f, TAIL_BYTES)).unwrap_or_default();
+        let turn = lines.iter().rev().find(|l| l["type"] == "turn_context");
+        if let Some(turn) = turn {
+            let (asks, may) = (
+                turn.pointer("/payload/approval_policy")?.as_str()?,
+                turn.pointer("/payload/sandbox_policy/type")?.as_str()?,
+            );
+            return Some(held(asks, may));
+        }
+        let kept = OPTIONS.read(program, args)?.kept;
+        let all = "--dangerously-bypass-approvals-and-sandbox";
+        if kept.iter().any(|word| word == all) {
+            return Some(ChatMode::All);
+        }
+        let asks = value_of(&kept, &["--ask-for-approval", "-a"]);
+        let may = value_of(&kept, &["--sandbox", "-s"]);
+        Some(held(asks?, may.unwrap_or("workspace-write")))
     }
 
     fn hears(&self, open: &Open, line: &Value) -> Vec<Heard> {
@@ -177,6 +217,18 @@ impl Speaks for super::Codex {
     }
 }
 
+/// What its two settings come to. One that only reads and asks nothing is no plan that its person
+/// chose, so it asks.
+fn held(asks: &str, may: &str) -> ChatMode {
+    match (asks, may) {
+        ("never", "danger-full-access") => ChatMode::All,
+        ("never" | "on-request" | "on-failure", "workspace-write" | "danger-full-access") => {
+            ChatMode::Auto
+        }
+        _ => ChatMode::Ask,
+    }
+}
+
 fn record_of(home: &Path, conversation: &str) -> Option<PathBuf> {
     let end = format!("-{conversation}.jsonl");
     let mut files = super::files(home).into_iter();
@@ -220,9 +272,19 @@ fn answered(open: &Open, id: &str, line: &Value) -> Vec<Heard> {
                 && now["sandbox"]["type"] == sandbox(ChatMode::Ask)["type"]
                 && now["thread"]["id"] == open.conversation.as_str();
             match asks {
-                true => vec![begins(Some(ChatMode::Ask)), Heard::Ready],
+                true => vec![
+                    begins(Some(ChatMode::Ask)),
+                    Heard::Tell(asks_for_models()),
+                    Heard::Ready,
+                ],
                 false => vec![begins(None)],
             }
+        }
+        MODELS => {
+            let all = line.pointer("/result/data").and_then(Value::as_array);
+            let all = all.into_iter().flatten();
+            let all = all.map(|one| (&one["model"], &one["displayName"]));
+            vec![Heard::Models(chat::models(all))]
         }
         // The turn did not even begin.
         TURN => failed
@@ -231,6 +293,10 @@ fn answered(open: &Open, id: &str, line: &Value) -> Vec<Heard> {
             .collect(),
         _ => Vec::new(),
     }
+}
+
+fn asks_for_models() -> String {
+    asks(MODELS, "model/list", json!({}))
 }
 
 fn words(text: &Value) -> String {
@@ -262,6 +328,10 @@ fn told(method: &str, params: &Value) -> Vec<Heard> {
         "item/completed" if is_step => {
             let failed = matches!(item["status"].as_str(), Some("failed" | "declined"));
             vec![Heard::StepDone { id: id(), failed }]
+        }
+        "turn/started" => {
+            let turn = params["turn"]["id"].as_str().map(str::to_owned);
+            turn.map(Heard::Turn).into_iter().collect()
         }
         "serverRequest/resolved" => vec![Heard::Withdrawn(params["requestId"].to_string())],
         "turn/completed" => {
@@ -358,15 +428,22 @@ fn asked(method: &str, id: &Value, line: &Value) -> Heard {
         whole: seen.whole && once && says,
         of: files.then(|| params["itemId"].as_str().unwrap_or_default().to_owned()),
         input: line.clone(),
+        personal: false,
     })
 }
 
-fn events_in(file: &Path, most: u64) -> Vec<Event> {
+fn lines_in(file: &Path, most: u64) -> Vec<Value> {
     let long = std::fs::metadata(file).map_or(0, |m| m.len());
     let bytes = read_from(file, long.saturating_sub(most)).unwrap_or_default();
     let lines = bytes.split(|b| *b == b'\n');
-    let lines = lines.filter_map(|l| serde_json::from_slice::<Value>(l).ok());
-    lines.filter_map(|l| super::event(&l)).collect()
+    lines
+        .filter_map(|l| serde_json::from_slice(l).ok())
+        .collect()
+}
+
+fn events_in(file: &Path, most: u64) -> Vec<Event> {
+    let lines = lines_in(file, most);
+    lines.iter().filter_map(super::event).collect()
 }
 
 /// The conversation of a record, if a person has it in `folder`: that of a subagent has another
@@ -460,10 +537,12 @@ mod tests {
                 "{strange}"
             );
         }
-        // Nothing is written that nobody was asked about: either it asks, or it can only read.
+        // It asks, or can only read, unless its person wants it otherwise.
         for (mode, asks, sandbox) in [
             (ChatMode::Ask, "untrusted", "workspaceWrite"),
             (ChatMode::Plan, "never", "readOnly"),
+            (ChatMode::Auto, "on-request", "workspaceWrite"),
+            (ChatMode::All, "never", "dangerFullAccess"),
         ] {
             let said: Value = serde_json::from_str(&Codex.says(&open(), "x", mode)).unwrap();
             let said = &said["params"];
@@ -481,7 +560,15 @@ mod tests {
             matches!(&begin[1], Heard::Tell(line) if line.contains("thread/resume") && line.contains("untrusted"))
         );
         let now = json!({"thread": {"id": ID}, "approvalPolicy": "untrusted", "approvalsReviewer": "user", "sandbox": {"type": "workspaceWrite"}});
-        assert_eq!(hears(json!({"id": LOAD, "result": now}))[1], Heard::Ready);
+        let begun = hears(json!({"id": LOAD, "result": now}));
+        assert!(matches!(&begun[1], Heard::Tell(line) if line.contains("model/list")));
+        assert_eq!(begun[2], Heard::Ready);
+        let all = json!({"data": [{"id": "x", "model": "gpt", "displayName": "GPT"}]});
+        let (id, name) = ("gpt".to_owned(), "GPT".to_owned());
+        assert_eq!(
+            hears(json!({"id": MODELS, "result": all})),
+            [Heard::Models(vec![weavr_types::ChatModel { id, name }])]
+        );
         for (key, other) in [
             ("approvalPolicy", json!("never")),
             ("approvalsReviewer", json!("auto_review")),
@@ -494,6 +581,33 @@ mod tests {
                 matches!(&begun[..], [Heard::Begins { mode: None, .. }]),
                 "{key}"
             );
+        }
+    }
+
+    /// `session-22`, S-2, S-6.
+    #[test]
+    fn it_is_told_which_turn_to_stop_and_says_what_it_may() {
+        let begun = note("turn/started", json!({"turn": {"id": "t1"}}));
+        assert_eq!(begun, [Heard::Turn("t1".into())]);
+        assert_eq!(Codex.stops(&open(), None), None);
+        let stop: Value = serde_json::from_str(&Codex.stops(&open(), Some("t1")).unwrap()).unwrap();
+        assert_eq!(stop["method"], "turn/interrupt");
+        assert_eq!(stop["params"], json!({"threadId": ID, "turnId": "t1"}));
+
+        let home = tempfile::tempdir().unwrap();
+        let may = |args: &str| {
+            let line = (Some("/bin/codex"), &words(args)[..]);
+            Codex.may_there(home.path(), line, Path::new("/iş"), ID)
+        };
+        assert_eq!(may(""), None);
+        for (args, mode) in [
+            ("--dangerously-bypass-approvals-and-sandbox", ChatMode::All),
+            ("-a never --sandbox=danger-full-access", ChatMode::All),
+            ("-a on-request", ChatMode::Auto),
+            ("-a never -s read-only", ChatMode::Ask),
+            ("--ask-for-approval=untrusted", ChatMode::Ask),
+        ] {
+            assert_eq!(may(args), Some(mode), "{args}");
         }
     }
 

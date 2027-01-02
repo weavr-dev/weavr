@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use weavr_types::{
-    AgentState, AnswerSource, ApprovalMode, Capability, ChatItem, ChatMode, ChatQuestion,
-    ChatState, Child, Continues, Feature, Layout, Provider, SessionState, Support, UsageLimit,
+    AgentState, AnswerSource, ApprovalMode, Capability, ChatCommand, ChatItem, ChatMode, ChatModel,
+    ChatQuestion, ChatState, Child, Continues, Feature, Layout, Provider, SessionState, Support,
+    UsageLimit,
 };
 
 use crate::account::Account;
@@ -102,7 +103,10 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 35: `over_ssh` in [`Request::Hello`]; [`Request::Servers`], [`Request::ServerSet`],
 /// [`Request::ServerShow`], [`Request::ServerStart`].
-pub const CONTRACT: u32 = 35;
+///
+/// 36: [`Request::ChatStop`], [`Request::ChatOffers`], [`Request::ChatModel`]; `begins` in
+/// [`Request::ChatOpen`]; `all_modes` and `stops` in a [`ChatView`].
+pub const CONTRACT: u32 = 36;
 
 /// The number of the question about the daily count that this build's surfaces have the text of
 /// (`count-1` Q-7). A yes to it goes only to a service that asks the same one.
@@ -591,6 +595,9 @@ pub enum Request {
         target: String,
         /// What is typed and not sent may be lost.
         drops_text: bool,
+        /// What the agent may do unasked from the beginning; `None`: it asks (`session-22`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        begins: Option<ChatBegins>,
         /// The size of the terminal, should the chat not begin.
         cols: u16,
         rows: u16,
@@ -623,6 +630,20 @@ pub enum Request {
     ChatMode {
         target: String,
         mode: ChatMode,
+    },
+    /// The agent leaves what it is at, and what it asked is a no; `agent_rests` where it does
+    /// nothing. This and the two below are a person's, too.
+    ChatStop {
+        target: String,
+    },
+    /// What can be written after a `/`, and the models; [`Response::ChatOffers`].
+    ChatOffers {
+        target: String,
+    },
+    /// The agent goes on with another of these models.
+    ChatModel {
+        target: String,
+        model: String,
     },
     /// What a tool in a session said by itself about the limits of its account; [`Response::Json`]
     /// with nothing in it. Only from inside a session.
@@ -950,6 +971,25 @@ pub enum LineCase {
     Unknown,
 }
 
+/// What an agent may do unasked when its chat begins (`session-22`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatBegins {
+    /// What it may do in its terminal, as far as that is known; else it asks.
+    AsThere,
+    With(ChatMode),
+}
+
+/// What the agent of a chat knows and can go on with.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatOffers {
+    pub commands: Vec<ChatCommand>,
+    pub models: Vec<ChatModel>,
+    /// The id of the one that was chosen; `None` where nobody here chose one.
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
 /// A chat, or what changed in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatView {
@@ -961,6 +1001,12 @@ pub struct ChatView {
     /// What its person may choose from; empty from a service of contract 28, which has all.
     #[serde(default)]
     pub modes: Vec<ChatMode>,
+    /// The same with those that came later, which an earlier surface could not read.
+    #[serde(default)]
+    pub all_modes: Vec<ChatMode>,
+    /// Its person stopped it, and it has not ended yet.
+    #[serde(default)]
+    pub stops: bool,
     /// The question that waits longest.
     #[serde(default)]
     pub question: Option<ChatQuestion>,
@@ -1404,6 +1450,7 @@ pub enum Response {
         trouble: Option<String>,
     },
     Chat(Box<ChatView>),
+    ChatOffers(Box<ChatOffers>),
     /// By name: the tools with an agent that runs here, and those that said something before.
     Usage {
         tools: Vec<ToolUsage>,

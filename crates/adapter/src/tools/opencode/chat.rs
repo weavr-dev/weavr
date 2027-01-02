@@ -113,6 +113,26 @@ impl Speaks for super::OpenCode {
         acp::mode(open, MODES, mode)
     }
 
+    fn model(&self, open: &Open, model: &str) -> Option<String> {
+        Some(acp::model(open, model))
+    }
+
+    fn stops(&self, open: &Open, _turn: Option<&str>) -> Option<String> {
+        Some(acp::stops(open))
+    }
+
+    fn may_there(
+        &self,
+        _home: &Path,
+        (program, args): (Option<&str>, &[String]),
+        _folder: &Path,
+        _conversation: &str,
+    ) -> Option<ChatMode> {
+        let line = OPTIONS.read(program, args)?;
+        let all = line.kept.iter().any(|word| word == "--auto");
+        all.then_some(ChatMode::All)
+    }
+
     fn hears(&self, open: &Open, line: &Value) -> Vec<Heard> {
         acp::hears(open, MODES, line)
     }

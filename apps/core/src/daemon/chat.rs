@@ -9,10 +9,11 @@ use std::time::{Duration, Instant};
 use weavr_adapter::{
     Asking, Heard, Input, Open, Seen, Speaks, Stage, conversations, on_screen, speaks,
 };
+use weavr_client::{ChatBegins, ChatOffers};
 use weavr_session::{CommandSpec, OpenTool, PipedProcess, SessionInfo, SessionState, TermSize};
 use weavr_types::{
-    ChatItem, ChatMode, ChatPiece, ChatQuestion, ChatState, Provider, SessionId, StepState,
-    UsageLimit, tool_in,
+    ChatCommand, ChatItem, ChatMode, ChatModel, ChatPiece, ChatQuestion, ChatState, Provider,
+    SessionId, StepState, UsageLimit, tool_in,
 };
 
 use super::{DaemonHandler, SeenAgent, nothing};
@@ -38,7 +39,18 @@ struct Now {
     over: bool,
     conversation: String,
     works: bool,
+    /// What the tool itself holds to.
     mode: ChatMode,
+    /// It asks, and Weavr says yes for its person (`session-22`, S-3).
+    all: bool,
+    /// The turn that runs, where the tool names it.
+    turn: Option<String>,
+    /// Its person stopped it, and it has not ended yet.
+    stops: bool,
+    commands: Vec<ChatCommand>,
+    models: Vec<ChatModel>,
+    /// The one that its person chose here.
+    model: Option<String>,
     /// Goes up with every change.
     revision: u64,
     /// Each with the revision of its last change, in their order.
@@ -116,6 +128,10 @@ impl Now {
         }
     }
 
+    fn may(&self) -> ChatMode {
+        if self.all { ChatMode::All } else { self.mode }
+    }
+
     fn state(&self) -> ChatState {
         match (self.questions.is_empty(), self.works) {
             (false, _) => ChatState::Asks,
@@ -127,7 +143,7 @@ impl Now {
     /// Nothing goes on any more: a question that nobody answered is a no.
     fn rest(&mut self) {
         self.close_answer();
-        self.works = false;
+        (self.works, self.stops, self.turn) = (false, false, None);
         self.questions.clear();
         let left: Vec<String> = self.steps.keys().cloned().collect();
         for id in left {
@@ -300,15 +316,31 @@ impl Chat {
                         .is_some_and(|w| w.whole && !w.fields.is_empty());
                     asked.fields.extend(will.into_iter().flat_map(|w| w.fields));
                 }
-                now.questions.push_back(asked);
-                now.change();
+                // Once it was stopped nobody says yes any more.
+                if now.stops || (now.all && !asked.personal) {
+                    does = Does::Tell(self.speaks.answers(&asked, !now.stops));
+                } else {
+                    now.questions.push_back(asked);
+                    now.change();
+                }
             }
+            Heard::Turn(turn) => {
+                if now.stops {
+                    let words = self.speaks.stops(&self.open, Some(&turn));
+                    does = words.map_or(Does::Nothing, Does::Tell);
+                }
+                now.turn = Some(turn);
+            }
+            Heard::Commands(commands) => now.commands = commands,
+            Heard::Models(models) => now.models = models,
             Heard::Withdrawn(id) => {
                 now.questions.retain(|q| q.id != id);
                 now.change();
             }
             Heard::Unknown(id) => does = Does::Tell(self.speaks.cannot(&id)),
             Heard::Over(trouble) => {
+                // That it was stopped is no trouble: its person knows.
+                let trouble = trouble.filter(|_| !now.stops);
                 now.rest();
                 if let Some(text) = trouble {
                     now.push(ChatPiece::Trouble { text: cut(&text) });
@@ -381,10 +413,57 @@ impl Chat {
         may_be_told(&now)?;
         now.works = true;
         now.push(ChatPiece::Said { text: cut(text) });
-        let mode = now.mode;
+        let mode = now.may();
+        let mut open = self.open.clone();
+        open.model = now.model.clone().or(open.model);
         drop(now);
         self.news.notify_all();
-        self.tell(&self.speaks.says(&self.open, text, mode))
+        self.tell(&self.speaks.says(&open, text, mode))
+    }
+
+    /// The agent leaves what it is at (S-6). What it asked is a no.
+    fn stop(&self) -> Result<(), &'static str> {
+        let mut now = self.now();
+        match (now.over, now.state()) {
+            (true, _) => return Err("chat_over"),
+            (_, ChatState::Idle) => return Err("agent_rests"),
+            _ => now.stops = true,
+        }
+        let asked: Vec<Asking> = now.questions.drain(..).collect();
+        let words = self.speaks.stops(&self.open, now.turn.as_deref());
+        now.change();
+        drop(now);
+        self.news.notify_all();
+        for asked in asked {
+            self.tell(&self.speaks.answers(&asked, false))?;
+        }
+        // Without it the turn has not begun yet: it is told once that is heard.
+        words.map_or(Ok(()), |words| self.tell(&words))
+    }
+
+    fn set_model(&self, model: &str) -> Result<(), &'static str> {
+        let mut now = self.now();
+        if now.over {
+            return Err("chat_over");
+        }
+        if !now.models.iter().any(|one| one.id == model) {
+            return Err("no_such_model");
+        }
+        now.model = Some(model.to_owned());
+        now.change();
+        drop(now);
+        self.news.notify_all();
+        let words = self.speaks.model(&self.open, model);
+        words.map_or(Ok(()), |words| self.tell(&words))
+    }
+
+    fn offers(&self) -> ChatOffers {
+        let now = self.now();
+        ChatOffers {
+            commands: now.commands.clone(),
+            models: now.models.clone(),
+            model: now.model.clone().or_else(|| self.open.model.clone()),
+        }
     }
 
     /// C-7. A yes only to what was shown whole.
@@ -403,21 +482,43 @@ impl Chat {
     }
 
     fn set_mode(&self, mode: ChatMode) -> Result<(), &'static str> {
-        if self.now().over {
+        let mut now = self.now();
+        if now.over {
             return Err("chat_over");
         }
+        let all = mode == ChatMode::All;
+        // With all of it the tool goes on asking, and is told yes.
+        let mode = if all { ChatMode::Ask } else { mode };
         if !self.speaks.modes().contains(&mode) {
             return Err("no_such_mode");
         }
-        if let Some(words) = self.speaks.mode(&self.open, mode) {
-            return self.tell(&words);
+        now.all = all;
+        let waits = std::mem::take(&mut now.questions);
+        let (said, left) = waits.into_iter().partition(|q| all && !q.personal);
+        let said: VecDeque<Asking> = said;
+        now.questions = left;
+        let words = self.speaks.mode(&self.open, mode);
+        if words.is_none() {
+            now.mode = mode;
         }
-        let mut now = self.now();
-        now.mode = mode;
         now.change();
         drop(now);
         self.news.notify_all();
-        Ok(())
+        for asked in said {
+            self.tell(&self.speaks.answers(&asked, true))?;
+        }
+        words.map_or(Ok(()), |words| self.tell(&words))
+    }
+
+    /// What it may do from the beginning (S-1); one that the tool does not have is "ask".
+    fn begins_with(&self, mode: ChatMode) {
+        let has = mode == ChatMode::All || self.speaks.modes().contains(&mode);
+        let mode = if has { mode } else { ChatMode::Ask };
+        if mode != ChatMode::Ask
+            && let Err(code) = self.set_mode(mode)
+        {
+            tracing::warn!(code, "a chat asks, and was to begin otherwise");
+        }
     }
 
     /// What changed after the revision `after`.
@@ -460,8 +561,13 @@ impl Chat {
             session_id: session.to_string(),
             name: self.name.clone(),
             state: now.state(),
-            mode: now.mode,
-            modes: self.speaks.modes().to_vec(),
+            mode: now.may(),
+            modes: {
+                let all = self.speaks.modes().iter().copied();
+                all.filter(|mode| *mode != ChatMode::Auto).collect()
+            },
+            all_modes: [self.speaks.modes(), &[ChatMode::All]].concat(),
+            stops: now.stops,
             question,
             first: now.items.front().map_or(now.next, |(_, item)| item.number),
             items,
@@ -607,6 +713,22 @@ impl DaemonHandler {
         self.chat_told(target, |chat| chat.set_mode(mode))
     }
 
+    pub(super) fn chat_stop(&self, target: &str) -> Response {
+        self.chat_told(target, Chat::stop)
+    }
+
+    pub(super) fn chat_model(&self, target: &str, model: &str) -> Response {
+        self.chat_told(target, |chat| chat.set_model(model))
+    }
+
+    pub(super) fn chat_offers(&self, target: &str) -> Response {
+        let chat = self.chat_of(target);
+        chat.map_or_else(
+            |refused| refused,
+            |(_, chat)| Response::ChatOffers(Box::new(chat.offers())),
+        )
+    }
+
     pub(super) fn chat_read(&self, target: &str, after: u64, wait: Duration) -> Response {
         let read = self.chat_of(target).and_then(|(info, chat)| {
             let view = chat.view(&info.id, after, wait);
@@ -627,12 +749,24 @@ impl DaemonHandler {
         template.input_row(&before, after)
     }
 
-    pub(super) fn chat_open(&self, target: &str, drops_text: bool, size: TermSize) -> Response {
-        self.open_chat(target, drops_text, size)
+    pub(super) fn chat_open(
+        &self,
+        target: &str,
+        drops_text: bool,
+        begins: Option<ChatBegins>,
+        size: TermSize,
+    ) -> Response {
+        self.open_chat(target, drops_text, begins, size)
             .unwrap_or_else(|refused| refused)
     }
 
-    fn open_chat(&self, target: &str, drops: bool, size: TermSize) -> Result<Response, Response> {
+    fn open_chat(
+        &self,
+        target: &str,
+        drops: bool,
+        begins: Option<ChatBegins>,
+        size: TermSize,
+    ) -> Result<Response, Response> {
         let no = |code: &str| refusal(code);
         let info = self.target(target)?;
         if info.state != SessionState::Running {
@@ -699,6 +833,13 @@ impl DaemonHandler {
             run,
             size,
         };
+        let mode = match begins {
+            Some(ChatBegins::With(mode)) => mode,
+            Some(ChatBegins::AsThere) => speaks
+                .may_there(&home, started, &folder, &conversation)
+                .unwrap_or_default(),
+            None => ChatMode::Ask,
+        };
         let earlier = speaks.earlier_with(&home, started, &folder, &conversation);
         let names = (agent.agent.as_str(), agent.name.as_str());
         let open = Open {
@@ -720,6 +861,7 @@ impl DaemonHandler {
         }
         match self.chat_begun(&place, &chat, run) {
             Ok(new) => {
+                chat.begins_with(mode);
                 self.chats.keep(&new.id, chat);
                 self.takes_the_place(&place.info.id, &new.id);
                 let session = Box::new(super::view_with_program(&self.registry, &new));

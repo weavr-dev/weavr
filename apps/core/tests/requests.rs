@@ -123,6 +123,7 @@ fn updates() -> Vec<Request> {
         Request::ChatOpen {
             target: String::from("ses_1"),
             drops_text: true,
+            begins: None,
             cols: 80,
             rows: 24,
         },
@@ -148,6 +149,16 @@ fn updates() -> Vec<Request> {
         Request::ChatMode {
             target: String::from("ses_1"),
             mode: weavr_types::ChatMode::Edits,
+        },
+        Request::ChatStop {
+            target: String::from("ses_1"),
+        },
+        Request::ChatOffers {
+            target: String::from("ses_1"),
+        },
+        Request::ChatModel {
+            target: String::from("ses_1"),
+            model: String::from("opus"),
         },
         Request::Usage {
             look: UsageLook::Running,

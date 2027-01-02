@@ -8,7 +8,7 @@ use weavr_types::{ChatMode, Continues, UsageLimit, shown_text, tool_in};
 use super::resume::for_a_chat;
 use super::status_line::with_status_line;
 use crate::Provider;
-use crate::chat::{Asking, ChatLine, Heard, Open, Seen, Speaks};
+use crate::chat::{self, Asking, ChatLine, Heard, Open, Seen, Speaks};
 use crate::command_line::{Direct, directly};
 use crate::record::{TAIL_BYTES, read_from};
 use crate::usage::percent;
@@ -24,6 +24,8 @@ const MOST_ABOUT: usize = 200;
 /// The ids of what it is asked; its answers name them.
 const HELLO: &str = "weavr-hello";
 const MODE: &str = "weavr-mode";
+const MODEL: &str = "weavr-model";
+const STOP: &str = "weavr-stop";
 
 impl Speaks for super::Claude {
     fn line(&self, program: &str, args: &[String], conversation: &str) -> Option<ChatLine> {
@@ -76,7 +78,12 @@ impl Speaks for super::Claude {
     }
 
     fn modes(&self) -> &'static [ChatMode] {
-        &[ChatMode::Ask, ChatMode::Edits, ChatMode::Plan]
+        &[
+            ChatMode::Ask,
+            ChatMode::Edits,
+            ChatMode::Plan,
+            ChatMode::Auto,
+        ]
     }
 
     fn greets(&self) -> String {
@@ -113,6 +120,33 @@ impl Speaks for super::Claude {
         Some(asks(MODE, set))
     }
 
+    fn model(&self, _open: &Open, model: &str) -> Option<String> {
+        Some(asks(MODEL, json!({"subtype": "set_model", "model": model})))
+    }
+
+    fn stops(&self, _open: &Open, _turn: Option<&str>) -> Option<String> {
+        Some(asks(STOP, json!({"subtype": "interrupt"})))
+    }
+
+    fn may_there(
+        &self,
+        home: &Path,
+        (program, args): (Option<&str>, &[String]),
+        folder: &Path,
+        conversation: &str,
+    ) -> Option<ChatMode> {
+        let claude = crate::claude_dir_of(home, program, args);
+        let lines = lines_in(&claude, folder, conversation);
+        // The newest one: it is changed with a key, and written down with each message.
+        lines.iter().rev().find_map(|line| {
+            let name = line["permissionMode"].as_str()?;
+            Some(match name {
+                "bypassPermissions" => ChatMode::All,
+                _ => mode_named(Some(name)).unwrap_or_default(),
+            })
+        })
+    }
+
     fn hears(&self, _open: &Open, line: &Value) -> Vec<Heard> {
         // A subagent speaks to the agent, not to the person.
         if line
@@ -131,8 +165,19 @@ impl Speaks for super::Claude {
                 .collect(),
             Some("assistant" | "user") => pieces(line).into_iter().filter(not_said).collect(),
             Some("control_response") if text("/response/request_id") == Some(HELLO) => {
-                let done = text("/response/subtype") == Some("success");
-                done.then_some(Heard::Ready).into_iter().collect()
+                if text("/response/subtype") != Some("success") {
+                    return Vec::new();
+                }
+                let listed = |name: &str| line["response"]["response"][name].as_array();
+                let all = listed("commands").into_iter().flatten();
+                let all = all.map(|one| (&one["name"], &one["description"], &one["argumentHint"]));
+                let models = listed("models").into_iter().flatten();
+                let models = models.map(|one| (&one["value"], &one["displayName"]));
+                vec![
+                    Heard::Commands(chat::commands(all)),
+                    Heard::Models(chat::models(models)),
+                    Heard::Ready,
+                ]
             }
             Some("control_response") if text("/response/request_id") == Some(MODE) => {
                 let mode = mode_named(text("/response/response/mode"));
@@ -176,6 +221,12 @@ impl Speaks for super::Claude {
 }
 
 fn earlier_in(claude: &Path, folder: &Path, conversation: &str) -> Vec<Heard> {
+    let lines = lines_in(claude, folder, conversation);
+    lines.iter().flat_map(pieces).collect()
+}
+
+/// The end of the record, without what was said to or by somebody else.
+fn lines_in(claude: &Path, folder: &Path, conversation: &str) -> Vec<Value> {
     if !super::resume::is_id(conversation) {
         return Vec::new();
     }
@@ -187,14 +238,18 @@ fn earlier_in(claude: &Path, folder: &Path, conversation: &str) -> Vec<Heard> {
     let lines = bytes.split(|b| *b == b'\n');
     let lines = lines.filter_map(|l| serde_json::from_slice::<Value>(l).ok());
     let own = |l: &Value| l["isSidechain"] != true && l["isMeta"] != true;
-    lines.filter(own).flat_map(|line| pieces(&line)).collect()
+    lines.filter(own).collect()
 }
 
-const MODES: [(ChatMode, &str); 3] = [
+const MODES: [(ChatMode, &str); 4] = [
     (ChatMode::Ask, "default"),
     (ChatMode::Edits, "acceptEdits"),
     (ChatMode::Plan, "plan"),
+    (ChatMode::Auto, "auto"),
 ];
+
+/// With these it does not ask for permission but for what its person thinks.
+const PERSONAL: [&str; 2] = ["AskUserQuestion", "ExitPlanMode"];
 
 fn mode_named(name: Option<&str>) -> Option<ChatMode> {
     let known = MODES.iter().find(|(_, known)| Some(*known) == name);
@@ -280,6 +335,7 @@ fn asking(line: &Value, id: String) -> Asking {
     Asking {
         id,
         whole: seen.whole && input.is_object() && step == name,
+        personal: PERSONAL.contains(&name),
         step,
         fields: seen.fields,
         of: None,
@@ -309,7 +365,7 @@ fn limits(line: &Value) -> Option<Vec<UsageLimit>> {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-    use weavr_types::ChatField;
+    use weavr_types::{ChatCommand, ChatField, ChatModel};
 
     use super::*;
     use crate::tools::claude::Claude;
@@ -438,12 +494,20 @@ mod tests {
             (ChatMode::Ask, "default"),
             (ChatMode::Edits, "acceptEdits"),
             (ChatMode::Plan, "plan"),
+            (ChatMode::Auto, "auto"),
         ] {
             assert_eq!(
                 told(Claude.mode(&open(), mode).unwrap())["request"]["mode"],
                 name
             );
         }
+        let model = told(Claude.model(&open(), "opus").unwrap());
+        assert_eq!(
+            model["request"],
+            json!({"subtype": "set_model", "model": "opus"})
+        );
+        let stop = told(Claude.stops(&open(), None).unwrap());
+        assert_eq!(stop["request"]["subtype"], "interrupt");
         let asked = Asking {
             id: "q1".into(),
             step: "Bash".into(),
@@ -451,6 +515,7 @@ mod tests {
             whole: true,
             of: None,
             input: json!({"command": "ls"}),
+            personal: false,
         };
         let yes = told(Claude.answers(&asked, true));
         assert_eq!(yes["response"]["request_id"], "q1");
@@ -465,12 +530,37 @@ mod tests {
         assert_eq!(told(Claude.cannot("q2"))["response"]["subtype"], "error");
     }
 
+    /// `session-22`, S-2: what held in the terminal last is in the record.
+    #[test]
+    fn what_it_may_in_its_terminal_is_read_from_the_record() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = Path::new("/iş/mağaza");
+        let place = super::super::claude_project_dir(home.path(), folder);
+        std::fs::create_dir_all(&place).unwrap();
+        let may = || Claude.may_there(home.path(), (Some("claude"), &[]), folder, ID);
+        assert_eq!(may(), None, "no record");
+        let mut lines = String::new();
+        for (name, mode) in [
+            ("default", ChatMode::Ask),
+            ("auto", ChatMode::Auto),
+            ("bypassPermissions", ChatMode::All),
+            ("acceptEdits", ChatMode::Edits),
+            // One that Weavr does not know asks.
+            ("later", ChatMode::Ask),
+        ] {
+            let line = json!({"type": "user", "permissionMode": name, "message": {"content": "ş"}});
+            lines += &format!("{line}\n{}\n", json!({"type": "assistant"}));
+            std::fs::write(place.join(format!("{ID}.jsonl")), &lines).unwrap();
+            assert_eq!(may(), Some(mode), "{name}");
+        }
+    }
+
     /// AC-5. Lines as 2.1.358 said them on 2026-12-31, shortened.
     #[test]
     fn a_turn_becomes_the_right_events() {
         let lines = [
             r#"{"type":"system","subtype":"hook_started","hook_id":"x"}"#,
-            r#"{"type":"control_response","response":{"subtype":"success","request_id":"weavr-hello","response":{"commands":[]}}}"#,
+            r#"{"type":"control_response","response":{"subtype":"success","request_id":"weavr-hello","response":{"commands":[{"name":"compact","description":"Kısaltır","argumentHint":"<ne kalsın>"},{"name":"iki söz"}],"models":[{"value":"opus","displayName":"Opus 5.6"}]}}}"#,
             r#"{"type":"system","subtype":"init","session_id":"11111111-2222-4333-8444-555555555555","permissionMode":"default"}"#,
             r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hm"}},"parent_tool_use_id":null}"#,
             r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":""}]},"parent_tool_use_id":null}"#,
@@ -495,6 +585,15 @@ mod tests {
             renews_at_ms: Some(at),
         };
         let wanted = vec![
+            Heard::Commands(vec![ChatCommand {
+                name: "compact".into(),
+                about: "Kısaltır".into(),
+                hint: "<ne kalsın>".into(),
+            }]),
+            Heard::Models(vec![ChatModel {
+                id: "opus".into(),
+                name: "Opus 5.6".into(),
+            }]),
             Heard::Ready,
             Heard::Begins {
                 conversation: ID.into(),
@@ -517,6 +616,7 @@ mod tests {
                 whole: true,
                 of: None,
                 input,
+                personal: false,
             }),
             Heard::StepDone {
                 id: "toolu_1".into(),
@@ -551,7 +651,7 @@ mod tests {
         for (name, mode) in [
             ("plan", Some(ChatMode::Plan)),
             ("bypassPermissions", None),
-            ("auto", None),
+            ("auto", Some(ChatMode::Auto)),
             ("dontAsk", None),
         ] {
             assert_eq!(

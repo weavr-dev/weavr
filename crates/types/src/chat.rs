@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// What the agent may do without asking. There is none that never asks (C-6).
+/// What the agent may do without asking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatMode {
@@ -13,6 +13,27 @@ pub enum ChatMode {
     Edits,
     /// It changes nothing and makes a plan.
     Plan,
+    /// It decides itself what it has to ask for (`session-22`).
+    Auto,
+    /// It may do everything: Weavr says yes for its person (`session-22`, S-3).
+    All,
+}
+
+/// A command that the agent knows, as its person writes it after a `/` (`session-22`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatCommand {
+    pub name: String,
+    pub about: String,
+    /// What is written behind it, in the tool's own words.
+    #[serde(default)]
+    pub hint: String,
+}
+
+/// A model that the agent can go on with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatModel {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]

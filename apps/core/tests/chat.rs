@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use support::*;
 use weavr_client::{
-    AttachError, AttachEvent, ChatView, Connection, Request, Response, SessionView, StatePaths,
-    ToolUsage, UsageLook,
+    AttachError, AttachEvent, ChatBegins, ChatView, Connection, Request, Response, SessionView,
+    StatePaths, ToolUsage, UsageLook,
 };
 use weavr_types::{ChatMode, ChatPiece, ChatState, SessionState, StepState};
 
@@ -94,10 +94,15 @@ impl Place {
     }
 
     async fn open(&self, id: &str, drops_text: bool) -> Response {
+        self.open_with(id, drops_text, None).await
+    }
+
+    async fn open_with(&self, id: &str, drops_text: bool, begins: Option<ChatBegins>) -> Response {
         let (target, cols, rows) = (id.to_owned(), 100, 30);
         self.call(Request::ChatOpen {
             target,
             drops_text,
+            begins,
             cols,
             rows,
         })
@@ -106,9 +111,17 @@ impl Place {
 
     /// As soon as the screen is at rest.
     async fn opened(&self, id: &str) -> (SessionView, Option<String>) {
+        self.opened_with(id, None).await
+    }
+
+    async fn opened_with(
+        &self,
+        id: &str,
+        begins: Option<ChatBegins>,
+    ) -> (SessionView, Option<String>) {
         let ends = Instant::now() + Duration::from_secs(15);
         loop {
-            match self.open(id, false).await {
+            match self.open_with(id, false, begins).await {
                 Response::ChatMoved { session, trouble } => return (*session, trouble),
                 refused if Instant::now() > ends => panic!("{refused:?}"),
                 _ => tokio::time::sleep(Duration::from_millis(200)).await,
@@ -412,6 +425,64 @@ async fn nothing_is_done_before_its_person_says_yes() {
         .await;
     assert!(!matches!(read, Response::Chat(_)), "{read:?}");
     assert!(place.sessions().await.is_empty());
+}
+
+/// `session-22`, AC-1 to AC-4: it may do all that it may in its terminal, tells what it knows, and
+/// is stopped.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_may_do_what_its_terminal_may_and_is_stopped() {
+    let place = Place::new();
+    place.sign("may-all");
+    let terminal = place.terminal(&[]).await;
+    let there = Some(ChatBegins::AsThere);
+    let (chat, _) = place.opened_with(&terminal.id, there).await;
+    let view = place.read(&chat.id).await;
+    assert_eq!(view.mode, ChatMode::All);
+    assert!(
+        view.all_modes.contains(&ChatMode::Auto) && !view.modes.contains(&ChatMode::Auto),
+        "an earlier surface is not told of it"
+    );
+    place.say(&chat.id, "[runs] rm -r build").await;
+    let ends = Instant::now() + Duration::from_secs(15);
+    while answers(&place.read(&chat.id).await).last() != Some(&"CHAT ANSWER: did it") {
+        let now = place.read(&chat.id).await;
+        assert!(now.question.is_none(), "nobody is asked");
+        assert!(Instant::now() < ends, "{now:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let target = || chat.id.clone();
+    let offers = place.call(Request::ChatOffers { target: target() }).await;
+    let Response::ChatOffers(offers) = offers else {
+        panic!("{offers:?}");
+    };
+    let named: Vec<_> = offers.commands.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(
+        (named, offers.models[0].id.as_str()),
+        (vec!["özet"], "opus")
+    );
+    let model = |model: &str| Request::ChatModel {
+        target: target(),
+        model: model.to_owned(),
+    };
+    assert_eq!(refused(&place.call(model("other")).await), "no_such_model");
+    place.call(model("opus")).await;
+
+    let stop = || Request::ChatStop { target: target() };
+    place.reaches(&chat.id, ChatState::Idle).await;
+    assert_eq!(refused(&place.call(stop()).await), "agent_rests");
+    place.say(&chat.id, "[slow]").await;
+    place.reaches(&chat.id, ChatState::Working).await;
+    place.call(stop()).await;
+    let after = place.reaches(&chat.id, ChatState::Idle).await;
+    let last = &after.items.last().unwrap().piece;
+    assert!(
+        !matches!(last, ChatPiece::Trouble { .. }),
+        "that it was stopped is no trouble: {last:?}"
+    );
+    // The same process goes on.
+    place.say(&chat.id, "şimdi").await;
+    let after = place.reaches(&chat.id, ChatState::Idle).await;
+    assert_eq!(answers(&after).last(), Some(&"CHAT ANSWER: şimdi"));
 }
 
 /// AC-4.

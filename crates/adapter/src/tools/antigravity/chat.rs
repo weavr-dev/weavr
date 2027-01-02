@@ -10,14 +10,14 @@ use weavr_types::{ChatMode, Provider};
 use super::tasks::{is_plain, record_in};
 use crate::acp::{self, Modes};
 use crate::chat::{Asking, ChatLine, END_BYTES, Heard, Latest, Open, Speaks};
-use crate::command_line::{Direct, Options, directly};
+use crate::command_line::{Direct, Options, directly, value_of};
 use crate::record::{Event, read_from, since_1970};
 
-/// Its `auto` decides by itself what is harmless, so it is not offered.
 const MODES: Modes = &[
     (ChatMode::Ask, "default"),
     (ChatMode::Edits, "accept-edits"),
     (ChatMode::Plan, "plan"),
+    (ChatMode::Auto, "auto"),
 ];
 
 const OPTIONS: Options = Options {
@@ -70,7 +70,12 @@ impl Speaks for super::Antigravity {
     }
 
     fn modes(&self) -> &'static [ChatMode] {
-        &[ChatMode::Ask, ChatMode::Edits, ChatMode::Plan]
+        &[
+            ChatMode::Ask,
+            ChatMode::Edits,
+            ChatMode::Plan,
+            ChatMode::Auto,
+        ]
     }
 
     fn greets(&self) -> String {
@@ -91,6 +96,30 @@ impl Speaks for super::Antigravity {
 
     fn mode(&self, open: &Open, mode: ChatMode) -> Option<String> {
         acp::mode(open, MODES, mode)
+    }
+
+    fn model(&self, open: &Open, model: &str) -> Option<String> {
+        Some(acp::model(open, model))
+    }
+
+    fn stops(&self, open: &Open, _turn: Option<&str>) -> Option<String> {
+        Some(acp::stops(open))
+    }
+
+    fn may_there(
+        &self,
+        _home: &Path,
+        (program, args): (Option<&str>, &[String]),
+        _folder: &Path,
+        _conversation: &str,
+    ) -> Option<ChatMode> {
+        let kept = OPTIONS.read(program, args)?.kept;
+        if kept.iter().any(|w| w == "--dangerously-skip-permissions") {
+            return Some(ChatMode::All);
+        }
+        let named = value_of(&kept, &["--mode"])?;
+        let known = MODES.iter().find(|(_, name)| *name == named);
+        known.map(|(mode, _)| *mode)
     }
 
     fn hears(&self, open: &Open, line: &Value) -> Vec<Heard> {
