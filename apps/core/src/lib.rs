@@ -30,6 +30,7 @@ mod talk;
 #[cfg(feature = "lock-messages")]
 mod team_keys;
 mod teams;
+mod tokens;
 mod updates;
 
 pub use daemon::hand_on_limits;

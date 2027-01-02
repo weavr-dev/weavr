@@ -302,7 +302,13 @@ impl DaemonHandler {
                 let Some(h) = me.upgrade() else { return };
                 let turn = tokio::task::spawn_blocking(move || {
                     let on = *h.awake.on();
-                    let looks = if on { h.looks_at_work() } else { Vec::new() };
+                    let counts = h.tokens.counts();
+                    let looks = match on || counts {
+                        true => h.looks_at_work(),
+                        false => Vec::new(),
+                    };
+                    let agents = looks.iter().map(|look| (look.session.as_str(), look.works));
+                    h.tokens.looked(agents);
                     let wants = watch.wants(Instant::now(), &looks);
                     h.awake.keep(wants && !on_battery());
                     watch

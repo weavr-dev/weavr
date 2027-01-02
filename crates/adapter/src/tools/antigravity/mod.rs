@@ -3,6 +3,7 @@
 
 mod chat;
 mod tasks;
+mod tokens;
 mod usage;
 
 use weavr_types::ChatMode;
@@ -33,6 +34,10 @@ impl Tool for Antigravity {
             MatchAnswer | WaitWhenBusy | ReadOnly | NoContextPollution => Support::Yes,
             FindSession | AskInSession | ResumeContext => Support::No,
         }
+    }
+
+    fn counts(&self) -> Option<crate::tokens::Counts> {
+        Some(tokens::COUNTS)
     }
 
     fn choices(&self) -> Choices {

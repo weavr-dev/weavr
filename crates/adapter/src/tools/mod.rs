@@ -19,6 +19,7 @@ use serde_json::Value;
 use crate::ask::{Answer, AskError, Question};
 use crate::record::Event;
 use crate::start::{NewAgent, NoStart};
+use crate::tokens::Counts;
 use crate::usage::Usage;
 use crate::{Child, Feature, Provider, Stage, Support, Work};
 
@@ -126,6 +127,11 @@ pub(crate) trait Tool: Sync {
 
     /// How it is asked how much of its account is used; `None` for a tool that does not say it.
     fn usage(&self) -> Option<Usage> {
+        None
+    }
+
+    /// Where its records say what it used; `None` where they do not (`adapter-21`).
+    fn counts(&self) -> Option<Counts> {
         None
     }
 

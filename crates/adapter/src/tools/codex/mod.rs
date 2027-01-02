@@ -5,6 +5,7 @@
 mod chat;
 mod history;
 mod tasks;
+mod tokens;
 mod usage;
 
 pub use history::{from_a_list, on_the_normal_screen};
@@ -31,6 +32,10 @@ impl Tool for Codex {
             Feature::ReadOnly => Support::No,
             _ => Support::Unverified,
         }
+    }
+
+    fn counts(&self) -> Option<crate::tokens::Counts> {
+        Some(tokens::COUNTS)
     }
 
     fn choices(&self) -> Choices {
