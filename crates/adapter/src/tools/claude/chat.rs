@@ -186,7 +186,7 @@ fn earlier_in(claude: &Path, folder: &Path, conversation: &str) -> Vec<Heard> {
     // The first line of a long record and the last one of any may be cut.
     let lines = bytes.split(|b| *b == b'\n');
     let lines = lines.filter_map(|l| serde_json::from_slice::<Value>(l).ok());
-    let own = |l: &Value| l["isSidechain"] != true && l["isMeta"] != true;
+    let own = |l: &Value| l["isSidechain"] != true && l["isMeta"] != true && !is_a_note(l);
     lines.filter(own).flat_map(|line| pieces(&line)).collect()
 }
 
@@ -208,6 +208,19 @@ fn asks(id: &str, request: Value) -> String {
 /// While it runs it repeats nothing of the person but what a program put in: that is no news.
 fn not_said(heard: &Heard) -> bool {
     !matches!(heard, Heard::Said(_))
+}
+
+/// Whether Claude Code wrote this to its agent by itself: that work in the background is done, or
+/// what a long conversation was about. In the record it stands as if the person had said it.
+fn is_a_note(line: &Value) -> bool {
+    let text = line["message"]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .trim();
+    line["isCompactSummary"] == true
+        || line["promptSource"] == "system"
+        || line["origin"]["kind"] == "task-notification"
+        || text.starts_with("<task-notification>") && text.ends_with("</task-notification>")
 }
 
 /// What is in one message, whether it was said now or stands in the record.
@@ -335,6 +348,46 @@ mod tests {
     fn told(line: String) -> Value {
         assert!(!line.contains('\n'), "one line");
         serde_json::from_str(&line).unwrap()
+    }
+
+    /// What Claude Code writes to its agent by itself stands in the record as a person's words do,
+    /// and nobody typed it.
+    #[test]
+    fn its_own_notes_are_no_words_of_the_person() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = Path::new("/home/elif/mağaza");
+        let place =
+            super::super::folders::claude_project_dir_in(&crate::claude_dir(home.path()), folder);
+        std::fs::create_dir_all(&place).unwrap();
+        let note = "<task-notification>\n<status>completed</status>\n</task-notification>";
+        let said =
+            |text: &str| json!({"type": "user", "message": {"role": "user", "content": text}});
+        let with = |mut line: Value, name: &str, value: Value| {
+            line[name] = value;
+            line
+        };
+        let lines = [
+            with(said("İlk işi başlat"), "origin", json!({"kind": "human"})),
+            with(said(note), "origin", json!({"kind": "task-notification"})),
+            with(said(note), "promptSource", json!("system")),
+            // An earlier version marked nothing.
+            said(note),
+            with(
+                said("Özet: şunlar yapıldı"),
+                "isCompactSummary",
+                json!(true),
+            ),
+            with(
+                said("<task-notification> ne demek?"),
+                "promptSource",
+                json!("sdk"),
+            ),
+        ];
+        let lines: Vec<_> = lines.iter().map(Value::to_string).collect();
+        std::fs::write(place.join(format!("{ID}.jsonl")), lines.join("\n")).unwrap();
+        let words = ["İlk işi başlat", "<task-notification> ne demek?"];
+        let words = words.map(|text| Heard::Said(text.to_owned()));
+        assert_eq!(Claude.earlier(home.path(), folder, ID), words);
     }
 
     /// AC-7.
