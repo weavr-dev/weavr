@@ -35,12 +35,19 @@ fn open_in_programs(home: &Path) -> Vec<(String, i64)> {
     table.iter().filter_map(open).collect()
 }
 
-/// Whether another program than `pid` has the conversation open.
-pub(super) fn is_open_elsewhere(home: &Path, conversation: &str, pid: u32) -> bool {
+/// Whether another program than `pid` has the conversation open. It is looked for in the usual
+/// place and where the tool of the terminal that was started with `line` keeps its files.
+pub(super) fn is_open_elsewhere(
+    home: &Path,
+    line: (Option<&str>, &[String]),
+    conversation: &str,
+    pid: u32,
+) -> bool {
     let table = crate::platform::processes().unwrap_or_default();
     let has = |p: &weavr_adapter::ProcInfo| {
         let kept = weavr_adapter::conversations(Provider::from_program(&p.name)?)?;
-        Some(kept.open(home, p.pid)? == conversation)
+        let found = [kept.open(home, p.pid), kept.open_with(home, line, p.pid)];
+        Some(found.iter().flatten().any(|open| open == conversation))
     };
     table.iter().any(|p| p.pid != pid && has(p) == Some(true))
 }

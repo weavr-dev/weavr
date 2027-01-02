@@ -107,50 +107,81 @@ fn files(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_tool_behind_env_with_its_own_records_goes_on_as_a_chat() {
-    let place = Place {
-        state: tempfile::tempdir().unwrap(),
-        person: tempfile::tempdir().unwrap(),
-    };
-    let person = place.person.path().canonicalize().unwrap();
-    let work = person.join("shop-api");
-    std::fs::create_dir(&work).unwrap();
-    let tool = person.join("claude");
-    let fake = Path::new(cli::CORE).with_file_name("examples/fake_provider");
-    // Another program writes it: Linux starts nothing that is open for writing.
-    let copied = Command::new("cp").arg(fake).arg(&tool).status().unwrap();
-    assert!(copied.success());
-    let own = person.join("claude-work");
-    let line = [
-        format!("CLAUDE_CONFIG_DIR={}", own.display()),
-        tool.display().to_string(),
-        "--name".to_owned(),
-        "r-1".to_owned(),
-    ];
-    place.run(&["sessions"]);
+/// A folder of work, a fake `claude` and a folder of its own for the records of that tool.
+struct Behind {
+    place: Place,
+    work: PathBuf,
+    own: PathBuf,
+    tool: PathBuf,
+}
 
-    let request = Request::StartSession {
-        alias: Some("api".to_owned()),
-        program: Some("/usr/bin/env".to_owned()),
-        args: line.to_vec(),
-        cwd: work.clone(),
-        cols: 80,
-        rows: 24,
-    };
-    let started = session(place.call(request).await);
-    let mut view = place.attach(&started.id).await;
-    // Typed before the tool reads its keys, the line would be the terminal's to edit.
-    sees(&mut view, "fix lint errors").await;
+impl Behind {
+    fn new() -> Behind {
+        let place = Place {
+            state: tempfile::tempdir().unwrap(),
+            person: tempfile::tempdir().unwrap(),
+        };
+        let person = place.person.path().canonicalize().unwrap();
+        let work = person.join("shop-api");
+        std::fs::create_dir(&work).unwrap();
+        let tool = person.join("claude");
+        let fake = Path::new(cli::CORE).with_file_name("examples/fake_provider");
+        // Another program writes it: Linux starts nothing that is open for writing.
+        let copied = Command::new("cp").arg(fake).arg(&tool).status().unwrap();
+        assert!(copied.success());
+        let own = person.join("claude-work");
+        place.run(&["sessions"]);
+        Behind {
+            place,
+            work,
+            own,
+            tool,
+        }
+    }
+
+    /// A terminal that runs the tool behind `env`, with these arguments, ready for its keys.
+    async fn starts(&self, alias: &str, args: [&str; 2]) -> (SessionView, Attached) {
+        let mut line = vec![
+            format!("CLAUDE_CONFIG_DIR={}", self.own.display()),
+            self.tool.display().to_string(),
+        ];
+        line.extend(args.map(str::to_owned));
+        let request = Request::StartSession {
+            alias: Some(alias.to_owned()),
+            program: Some("/usr/bin/env".to_owned()),
+            args: line,
+            cwd: self.work.clone(),
+            cols: 80,
+            rows: 24,
+        };
+        let started = session(self.place.call(request).await);
+        let mut view = self.place.attach(&started.id).await;
+        // Typed before the tool reads its keys, the line would be the terminal's to edit.
+        sees(&mut view, "fix lint errors").await;
+        (started, view)
+    }
+}
+
+async fn says_hello(view: &mut Attached) {
     view.send_input(b"hello").await.unwrap();
     view.send_input(b"\r").await.unwrap();
-    sees(&mut view, "LIVE ANSWER: hello").await;
-    drop(view);
+    sees(view, "LIVE ANSWER: hello").await;
+}
 
-    let (chat, trouble) = opened(&place, &started.id).await;
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_behind_env_with_its_own_records_goes_on_as_a_chat() {
+    let behind = Behind::new();
+    let (started, mut view) = behind.starts("api", ["--name", "r-1"]).await;
+    says_hello(&mut view).await;
+    drop(view);
+    let Behind {
+        place, work, own, ..
+    } = &behind;
+
+    let (chat, trouble) = opened(place, &started.id).await;
     assert_eq!(trouble, None);
     assert!(chat.chat && chat.id != started.id);
-    let before = read(&place, &chat.id).await;
+    let before = read(place, &chat.id).await;
     assert_eq!(answers(&before), ["hello", "LIVE ANSWER: hello"]);
 
     let said = place
@@ -162,7 +193,7 @@ async fn a_tool_behind_env_with_its_own_records_goes_on_as_a_chat() {
     assert!(matches!(said, Response::Json { .. }), "{said:?}");
     let ends = Instant::now() + Duration::from_secs(20);
     loop {
-        let view = read(&place, &chat.id).await;
+        let view = read(place, &chat.id).await;
         let said = answers(&view);
         if said.contains(&"CHAT ANSWER: mavi") && view.state == ChatState::Idle {
             break;
@@ -171,13 +202,44 @@ async fn a_tool_behind_env_with_its_own_records_goes_on_as_a_chat() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     // The chat was given the variables of its terminal: its record is in that folder.
-    let records = files(&own);
+    let records = files(own);
     assert!(!records.is_empty(), "{records:?}");
     let written = records.iter().any(|file| {
         std::fs::read_to_string(file).is_ok_and(|text| text.contains("CHAT ANSWER: mavi"))
     });
     assert!(written, "{records:?}");
     assert!(!work.join("projects").exists());
+}
+
+/// What another terminal has open is not opened a second time, also where both keep their records
+/// in a folder of their own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_that_is_open_behind_env_is_not_opened_twice() {
+    let behind = Behind::new();
+    let (started, mut view) = behind.starts("api", ["--name", "r-1"]).await;
+    says_hello(&mut view).await;
+    let record = files(&behind.own).pop().unwrap();
+    let conversation = record.file_stem().unwrap().to_str().unwrap();
+    let _other = behind.starts("web", ["--resume", conversation]).await;
+
+    let ends = Instant::now() + Duration::from_secs(20);
+    loop {
+        let request = Request::ChatOpen {
+            target: started.id.clone(),
+            drops_text: false,
+            cols: 80,
+            rows: 24,
+        };
+        let reply = format!("{:?}", behind.place.call(request).await);
+        if reply.contains("open_elsewhere") {
+            break;
+        }
+        assert!(
+            !reply.starts_with("ChatMoved") && Instant::now() < ends,
+            "{reply}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
 }
 
 async fn opened(place: &Place, id: &str) -> (SessionView, Option<String>) {

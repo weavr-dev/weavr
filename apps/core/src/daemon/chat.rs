@@ -683,7 +683,7 @@ impl DaemonHandler {
         let input = self.typed_in(&info, agent);
         may_move(agent.stage, left, input, drops, said).map_err(no)?;
         let conversation = conversation.ok_or_else(|| no("conversation_unclear"))?;
-        if super::continuing::is_open_elsewhere(&home, &conversation, agent.pid) {
+        if super::continuing::is_open_elsewhere(&home, started, &conversation, agent.pid) {
             return Err(no("open_elsewhere"));
         }
         let line = speaks.line(started.0.unwrap_or_default(), started.1, &conversation);
