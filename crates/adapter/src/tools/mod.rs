@@ -149,6 +149,12 @@ pub trait Conversations: Sync {
     /// The one that the process `pid` has open now.
     fn open(&self, home: &Path, pid: u32) -> Option<String>;
 
+    /// As [`Conversations::open`], for a process that was started with `line`: its tool may keep
+    /// its files somewhere else.
+    fn open_with(&self, home: &Path, _line: (Option<&str>, &[String]), pid: u32) -> Option<String> {
+        self.open(home, pid)
+    }
+
     /// What the process `pid` says of itself, in a terminal that started at `started_at_ms` with
     /// this command line.
     fn open_since(
@@ -168,6 +174,18 @@ pub trait Conversations: Sync {
 
     /// When `conversation` of `folder` was last written to.
     fn written(&self, home: &Path, folder: &Path, conversation: &str) -> Option<SystemTime>;
+
+    /// As [`Conversations::written`], for a process that was started with `line`: its tool may
+    /// keep its files somewhere else.
+    fn written_with(
+        &self,
+        home: &Path,
+        _line: (Option<&str>, &[String]),
+        folder: &Path,
+        conversation: &str,
+    ) -> Option<SystemTime> {
+        self.written(home, folder, conversation)
+    }
 }
 
 /// What a tool's own record says while its screen tells nothing (`adapter-5`, S-10).

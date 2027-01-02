@@ -10,7 +10,7 @@ use weavr_types::{ChatMode, Provider};
 use super::tasks::{is_plain, record_in};
 use crate::acp::{self, Modes};
 use crate::chat::{Asking, ChatLine, END_BYTES, Heard, Latest, Open, Speaks};
-use crate::command_line::{Options, directly};
+use crate::command_line::{Direct, Options, directly};
 use crate::record::{Event, read_from, since_1970};
 
 /// Its `auto` decides by itself what is harmless, so it is not offered.
@@ -48,13 +48,17 @@ const LOOKED_THROUGH: usize = 16;
 impl Speaks for super::Antigravity {
     fn line(&self, program: &str, args: &[String], conversation: &str) -> Option<ChatLine> {
         let line = OPTIONS.read(Some(program), args)?;
-        let (program, mut args) = directly(OPTIONS.tool, program, args, line.before)?;
+        let Direct {
+            program,
+            mut args,
+            sets,
+        } = directly(OPTIONS.tool, program, args, line.before)?;
         args.push("acp".to_owned());
-        is_plain(conversation).then(|| ChatLine {
+        is_plain(conversation).then_some(ChatLine {
             program,
             args,
+            sets,
             model: line.model,
-            ..ChatLine::default()
         })
     }
 

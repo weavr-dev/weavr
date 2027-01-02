@@ -9,7 +9,7 @@ use super::resume::for_a_chat;
 use super::status_line::with_status_line;
 use crate::Provider;
 use crate::chat::{Asking, ChatLine, Heard, Open, Seen, Speaks};
-use crate::command_line::directly;
+use crate::command_line::{Direct, directly};
 use crate::record::{TAIL_BYTES, read_from};
 use crate::usage::percent;
 
@@ -33,7 +33,11 @@ impl Speaks for super::Claude {
         if !super::resume::is_id(conversation) {
             return None;
         }
-        let (start, mut own) = directly(Provider::ClaudeCode, program, args, before)?;
+        let Direct {
+            program: start,
+            args: mut own,
+            sets,
+        } = directly(Provider::ClaudeCode, program, args, before)?;
         let args = with_status_line(Some(program), args, None);
         let kept = for_a_chat(Some(program), &args)?;
         let mut kept = kept.into_iter();
@@ -62,6 +66,7 @@ impl Speaks for super::Claude {
         Some(ChatLine {
             program: start,
             args: own,
+            sets,
             ..ChatLine::default()
         })
     }
@@ -155,19 +160,34 @@ impl Speaks for super::Claude {
     }
 
     fn earlier(&self, home: &Path, folder: &Path, conversation: &str) -> Vec<Heard> {
-        if !super::resume::is_id(conversation) {
-            return Vec::new();
-        }
-        let name = format!("{conversation}.jsonl");
-        let file = super::claude_project_dir(home, folder).join(name);
-        let long = std::fs::metadata(&file).map_or(0, |m| m.len());
-        let bytes = read_from(&file, long.saturating_sub(TAIL_BYTES)).unwrap_or_default();
-        // The first line of a long record and the last one of any may be cut.
-        let lines = bytes.split(|b| *b == b'\n');
-        let lines = lines.filter_map(|l| serde_json::from_slice::<Value>(l).ok());
-        let own = |l: &Value| l["isSidechain"] != true && l["isMeta"] != true;
-        lines.filter(own).flat_map(|line| pieces(&line)).collect()
+        earlier_in(&crate::claude_dir(home), folder, conversation)
     }
+
+    fn earlier_with(
+        &self,
+        home: &Path,
+        (program, args): (Option<&str>, &[String]),
+        folder: &Path,
+        conversation: &str,
+    ) -> Vec<Heard> {
+        let claude = crate::claude_dir_of(home, program, args);
+        earlier_in(&claude, folder, conversation)
+    }
+}
+
+fn earlier_in(claude: &Path, folder: &Path, conversation: &str) -> Vec<Heard> {
+    if !super::resume::is_id(conversation) {
+        return Vec::new();
+    }
+    let name = format!("{conversation}.jsonl");
+    let file = super::folders::claude_project_dir_in(claude, folder).join(name);
+    let long = std::fs::metadata(&file).map_or(0, |m| m.len());
+    let bytes = read_from(&file, long.saturating_sub(TAIL_BYTES)).unwrap_or_default();
+    // The first line of a long record and the last one of any may be cut.
+    let lines = bytes.split(|b| *b == b'\n');
+    let lines = lines.filter_map(|l| serde_json::from_slice::<Value>(l).ok());
+    let own = |l: &Value| l["isSidechain"] != true && l["isMeta"] != true;
+    lines.filter(own).flat_map(|line| pieces(&line)).collect()
 }
 
 const MODES: [(ChatMode, &str); 3] = [
@@ -372,10 +392,17 @@ mod tests {
         }
         assert_eq!(Claude.line("/bin/codex", &[], ID), None);
         assert_eq!(Claude.line("/bin/claude", &[], "no id; rm"), None);
+        let env = Claude
+            .line("env", &words("CLAUDE_CONFIG_DIR=/x /bin/claude"), ID)
+            .unwrap();
+        assert_eq!(env.program, Path::new("/bin/claude"));
         assert_eq!(
-            Claude.line("env", &words("CLAUDE_CONFIG_DIR=/x claude"), ID),
-            None,
-            "not directly"
+            env.sets,
+            [("CLAUDE_CONFIG_DIR".to_owned(), "/x".to_owned())]
+        );
+        assert!(
+            Claude.line("env", &words("=x /bin/claude"), ID).is_none(),
+            "a variable needs a name"
         );
     }
 
@@ -616,5 +643,16 @@ mod tests {
         ];
         assert_eq!(earlier, wanted);
         assert_eq!(Claude.earlier(home.path(), folder, "../x"), []);
+
+        // A terminal behind `env` with its own folder of records reads it there.
+        let own = home.path().join("claude-teams");
+        let place = super::super::folders::claude_project_dir_in(&own, folder);
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::write(place.join(format!("{ID}.jsonl")), lines.join("\n")).unwrap();
+        let line = format!("CLAUDE_CONFIG_DIR={} /bin/claude", own.display());
+        let line = words(&line);
+        let earlier = Claude.earlier_with(home.path(), (Some("env"), &line), folder, ID);
+        assert_eq!(earlier, wanted);
+        assert_eq!(Claude.earlier(home.path(), folder, ID), wanted);
     }
 }

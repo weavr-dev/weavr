@@ -57,7 +57,7 @@ pub use layout::{
     Tab, pane_rects, split_border_at, workspace_key,
 };
 pub use provider::{ADD_MCP_TOOLS, Provider};
-pub use started::{Continues, below_a_shell, claude_dir_of, tool_in};
+pub use started::{Continues, behind_env, below_a_shell, claude_dir_of, tool_in};
 pub use state::{SessionState, TermSize};
 pub use time::{iso8601_utc, ms_of_iso8601};
 pub use usage::UsageLimit;

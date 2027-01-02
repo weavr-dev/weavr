@@ -656,10 +656,15 @@ impl DaemonHandler {
         let typed = typed.map_err(no)?;
         let folder = typed.as_ref().map_or(&info.workspace, |t| &t.folder);
         let folder = folder.clone();
+        let started = match &typed {
+            Some(typed) => (Some(typed.program.as_str()), typed.args.as_slice()),
+            None => (spec.program.as_deref(), spec.args.as_slice()),
+        };
         let (conversation, said) = match kept {
             Some(kept) => {
-                let open = kept.open(&home, agent.pid);
-                let written = |id: &String| kept.written(&home, &folder, id).is_some();
+                let open = kept.open_with(&home, started, agent.pid);
+                let written =
+                    |id: &String| kept.written_with(&home, started, &folder, id).is_some();
                 let said = open.as_ref().is_some_and(written);
                 (open, said)
             }
@@ -668,10 +673,7 @@ impl DaemonHandler {
                 let all = speaks.latest(&home, &folder);
                 let process = self.registry.process(&info.id);
                 let rows = process.map(|p| p.screen_rows()).unwrap_or_default();
-                let named = match &typed {
-                    Some(typed) => speaks.named(Some(&typed.program), &typed.args),
-                    None => speaks.named(spec.program.as_deref(), &spec.args),
-                };
+                let named = speaks.named(started.0, started.1);
                 let open = on_screen(&rows, &all, info.started_at_ms, named.as_deref());
                 let open = open.map(|l| l.conversation.clone());
                 (open, !all.is_empty())
@@ -681,16 +683,10 @@ impl DaemonHandler {
         let input = self.typed_in(&info, agent);
         may_move(agent.stage, left, input, drops, said).map_err(no)?;
         let conversation = conversation.ok_or_else(|| no("conversation_unclear"))?;
-        if super::continuing::is_open_elsewhere(&home, &conversation, agent.pid) {
+        if super::continuing::is_open_elsewhere(&home, started, &conversation, agent.pid) {
             return Err(no("open_elsewhere"));
         }
-        let line = match &typed {
-            Some(typed) => speaks.line(&typed.program, &typed.args, &conversation),
-            None => {
-                let program = spec.program.as_deref().unwrap_or_default();
-                speaks.line(program, &spec.args, &conversation)
-            }
-        };
+        let line = speaks.line(started.0.unwrap_or_default(), started.1, &conversation);
         let line = line.ok_or_else(|| no("line_unknown"))?;
         if !speaks.keeps_to_it(&line.program) {
             return Err(no("version_untried"));
@@ -703,7 +699,7 @@ impl DaemonHandler {
             run,
             size,
         };
-        let earlier = speaks.earlier(&home, &folder, &conversation);
+        let earlier = speaks.earlier_with(&home, started, &folder, &conversation);
         let names = (agent.agent.as_str(), agent.name.as_str());
         let open = Open {
             conversation,
